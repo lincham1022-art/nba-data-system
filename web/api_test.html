@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NBA 資料整理系統 - 讀寫測試頁</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --line:#dde1e6; --text:#1d2430; --muted:#667085; --ok:#137a3a; --bad:#b42318; --accent:#1f5fbf; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.5 system-ui, "Noto Sans TC", "Microsoft JhengHei", sans-serif; background:var(--bg); color:var(--text); }
+  main { max-width:1080px; margin:0 auto; padding:24px 16px 64px; display:grid; gap:16px; }
+  h1 { font-size:20px; margin:0; } h2 { font-size:15px; margin:0 0 10px; }
+  .muted { color:var(--muted); font-size:12px; }
+  section { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; }
+  label { display:block; font-size:12px; color:var(--muted); margin:8px 0 4px; }
+  input, select, textarea { width:100%; padding:7px 9px; border:1px solid var(--line); border-radius:6px; font:inherit; background:#fff; }
+  textarea { font-family:ui-monospace, Consolas, monospace; font-size:12px; min-height:150px; }
+  .row { display:grid; grid-template-columns:repeat(auto-fit, minmax(200px, 1fr)); gap:10px; }
+  .btns { display:flex; flex-wrap:wrap; gap:8px; margin-top:10px; }
+  button { padding:7px 12px; border:1px solid var(--accent); background:var(--accent); color:#fff; border-radius:6px; font:inherit; cursor:pointer; }
+  button.ghost { background:#fff; color:var(--accent); }
+  button.warn { border-color:var(--bad); background:#fff; color:var(--bad); }
+  button:disabled { opacity:.5; cursor:wait; }
+  #log { background:#0f1720; color:#d7e0ea; border-radius:8px; padding:12px; font:12px/1.55 ui-monospace, Consolas, monospace; max-height:420px; overflow:auto; white-space:pre-wrap; margin:0; }
+  #log .ok { color:#6ee7a0; } #log .bad { color:#ff8a80; } #log .dim { color:#8b98a8; }
+  .stats { display:flex; gap:16px; flex-wrap:wrap; margin-top:10px; font-size:13px; }
+  .stats b { font-variant-numeric:tabular-nums; }
+  .tablewrap { overflow:auto; margin-top:10px; max-height:260px; border:1px solid var(--line); border-radius:6px; }
+  table { border-collapse:collapse; font-size:12px; width:100%; }
+  th, td { padding:4px 8px; border-bottom:1px solid var(--line); text-align:left; white-space:nowrap; font-variant-numeric:tabular-nums; }
+  th { background:#f0f2f5; position:sticky; top:0; }
+</style>
+</head>
+<body>
+<main>
+  <div>
+    <h1>NBA 資料整理系統 - 讀寫測試頁</h1>
+    <div class="muted">第 1 週驗證：Apps Script 寫入（CORS、LockService、batchUpdate）＋ Sheets API 讀取（分批、IndexedDB 快取）</div>
+  </div>
+
+  <section>
+    <h2>設定（存在這個瀏覽器）</h2>
+    <div class="row">
+      <div><label>Apps Script 網頁應用程式網址（…/exec）</label><input id="gasUrl" placeholder="https://script.google.com/macros/s/…/exec"></div>
+      <div><label>試算表 ID</label><input id="sheetId" placeholder="網址 /d/ 與 /edit 之間"></div>
+      <div><label>Google API 金鑰（Sheets API 讀取用）</label><input id="apiKey" placeholder="AIza…"></div>
+    </div>
+    <div class="muted" style="margin-top:6px">讀取用 API 金鑰時，試算表要設「知道連結的任何人可檢視」</div>
+  </section>
+
+  <section>
+    <h2>1 寫入：Apps Script</h2>
+    <div class="btns">
+      <button data-act="getPing">GET ping</button>
+      <button data-act="postPing">POST ping（text/plain）</button>
+      <button data-act="testWrite">POST testWrite（寫一列）</button>
+      <button class="warn" data-act="testWriteFail">testWrite + simulateFailure（應該整批不寫入）</button>
+    </div>
+  </section>
+
+  <section>
+    <h2>2 讀取：Sheets API → IndexedDB 快取</h2>
+    <div class="row">
+      <div><label>資料表</label>
+        <select id="table">
+          <option>metadata</option><option>teams</option><option>players</option><option>games</option>
+          <option selected>player_game_stats</option><option>roster_stints</option><option>contracts</option>
+          <option>league_rules</option><option>scenario_rosters</option><option>trades</option><option>trade_log</option>
+        </select></div>
+      <div><label>球季（空白 = 整表；有 metadata 列範圍時才能只讀一季）</label><input id="season" placeholder="2025-26"></div>
+      <div><label>每批列數（單次回應盡量 < 2 MB）</label><input id="chunk" type="number" value="8000" min="500" step="500"></div>
+    </div>
+    <div class="btns">
+      <button data-act="readMeta">讀 metadata</button>
+      <button data-act="readTable">讀取（有快取且未更新就用快取）</button>
+      <button class="ghost" data-act="readTableFresh">強制重抓</button>
+      <button class="ghost" data-act="clearCache">清除快取</button>
+    </div>
+    <div class="stats" id="stats"></div>
+    <div class="tablewrap" id="preview" hidden></div>
+  </section>
+
+  <section>
+    <h2>3 模擬交易（後端規則引擎）</h2>
+    <div class="row">
+      <div><label>情境名稱</label><input id="scName" value="交易截止後"></div>
+      <div><label>base_date（從這天的真實陣容複製）</label><input id="scDate" value="2026-02-10"></div>
+      <div><label>scenario_id</label><input id="scId" value="1"></div>
+    </div>
+    <label>交易內容 JSON（assets：每筆 player_id 或 pick_id 擇一）</label>
+    <textarea id="tradeJson">{
+  "assets": [
+    { "player_id": 2544, "from_team_id": 1610612747, "to_team_id": 1610612738 },
+    { "player_id": 1628369, "from_team_id": 1610612738, "to_team_id": 1610612747 }
+  ]
+}</textarea>
+    <div class="btns">
+      <button data-act="createScenario">createScenario</button>
+      <button class="ghost" data-act="validateTrade">validateTrade（只檢查）</button>
+      <button data-act="submitTrade">submitTrade</button>
+      <button class="warn" data-act="resetScenario">resetScenario（一鍵重置）</button>
+    </div>
+  </section>
+
+  <section>
+    <h2>紀錄</h2>
+    <pre id="log"></pre>
+  </section>
+</main>
+
+<script>
+/* ---------- 設定 ---------- */
+const $ = (id) => document.getElementById(id);
+const CFG_KEYS = ['gasUrl', 'sheetId', 'apiKey'];
+try { CFG_KEYS.forEach((k) => { const v = localStorage.getItem('nba.' + k); if (v) $(k).value = v; }); } catch (e) {}
+CFG_KEYS.forEach((k) => $(k).addEventListener('change', () => { try { localStorage.setItem('nba.' + k, $(k).value.trim()); } catch (e) {} }));
+const cfg = () => Object.fromEntries(CFG_KEYS.map((k) => [k, $(k).value.trim()]));
+
+/* ---------- 紀錄 ---------- */
+function log(msg, cls) {
+  const line = document.createElement('div');
+  if (cls) line.className = cls;
+  line.textContent = '[' + new Date().toLocaleTimeString() + '] ' + (typeof msg === 'string' ? msg : JSON.stringify(msg, null, 2));
+  $('log').prepend(line);
+}
+
+/* ---------- Apps Script ---------- */
+async function gasPost(payload) {
+  const url = cfg().gasUrl;
+  if (!url) throw new Error('先填 Apps Script 網址');
+  const t0 = performance.now();
+  // text/plain 是「簡單請求」，瀏覽器不送 OPTIONS 預檢 -> Apps Script 才收得到
+  const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(payload), redirect: 'follow' });
+  const data = await res.json();
+  data._clientMs = Math.round(performance.now() - t0);
+  return data;
+}
+async function gasGet(params) {
+  const url = cfg().gasUrl;
+  if (!url) throw new Error('先填 Apps Script 網址');
+  const res = await fetch(url + '?' + new URLSearchParams(params));
+  return res.json();
+}
+
+/* ---------- Sheets API 讀取 ---------- */
+async function sheetsGet(range) {
+  const { sheetId, apiKey } = cfg();
+  if (!sheetId || !apiKey) throw new Error('先填試算表 ID 與 API 金鑰');
+  const q = new URLSearchParams({ valueRenderOption: 'UNFORMATTED_VALUE', dateTimeRenderOption: 'FORMATTED_STRING', key: apiKey });
+  const url = `https://sheets.googleapis.com/v4/spreadsheets/${sheetId}/values/${encodeURIComponent(range)}?${q}`;
+  const res = await fetch(url);
+  const text = await res.text();
+  if (!res.ok) throw new Error(`Sheets API ${res.status}：${text.slice(0, 300)}`);
+  return { json: JSON.parse(text), bytes: new Blob([text]).size };
+}
+const colLetter = (n) => { let s = ''; while (n) { const r = (n - 1) % 26; s = String.fromCharCode(65 + r) + s; n = Math.floor((n - 1) / 26); } return s; };
+const toObjects = (header, values) => values.filter((r) => r.length && r[0] !== '').map((r) => Object.fromEntries(header.map((h, i) => [h, r[i] ?? ''])));
+
+async function readMetadata() {
+  const { json } = await sheetsGet('metadata');
+  const [header, ...rows] = json.values || [[]];
+  return toObjects(header, rows);
+}
+
+/** 讀一張表：有 metadata 列範圍就分批讀（可只讀一季），否則整表一次讀 */
+async function readTableFromSheets(table, season, chunk, meta) {
+  const parts = meta.filter((m) => m.table_name === table && (!season || m.season_id === season) && m.start_row);
+  const stats = { requests: 0, bytes: 0 };
+  const head = await sheetsGet(`${table}!1:1`); stats.requests++; stats.bytes += head.bytes;
+  const header = head.json.values[0];
+  const last = colLetter(header.length);
+  let values = [];
+  if (!parts.length) {
+    if (season) log(`metadata 沒有 ${table} ${season} 的列範圍 -> 改讀整表`, 'dim');
+    const r = await sheetsGet(`${table}!A2:${last}`); stats.requests++; stats.bytes += r.bytes;
+    values = r.json.values || [];
+  } else {
+    for (const p of parts) {
+      for (let s = Number(p.start_row); s <= Number(p.end_row); s += chunk) {
+        const e = Math.min(s + chunk - 1, Number(p.end_row));
+        const r = await sheetsGet(`${table}!A${s}:${last}${e}`); stats.requests++; stats.bytes += r.bytes;
+        log(`  批次 ${table}!A${s}:${last}${e}  ${(r.bytes / 1024).toFixed(0)} KB`, 'dim');
+        values = values.concat(r.json.values || []);
+      }
+    }
+  }
+  return { rows: toObjects(header, values), stats };
+}
+
+/* ---------- IndexedDB 快取 ---------- */
+function idb() {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open('nba-cache', 1);
+    req.onupgradeneeded = () => req.result.createObjectStore('tables', { keyPath: 'key' });
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+async function cacheGet(key) {
+  const db = await idb();
+  return new Promise((res) => { const r = db.transaction('tables').objectStore('tables').get(key); r.onsuccess = () => res(r.result); r.onerror = () => res(null); });
+}
+async function cachePut(obj) {
+  const db = await idb();
+  return new Promise((res, rej) => { const tx = db.transaction('tables', 'readwrite'); tx.objectStore('tables').put(obj); tx.oncomplete = res; tx.onerror = () => rej(tx.error); });
+}
+async function cacheClear() {
+  const db = await idb();
+  return new Promise((res) => { const tx = db.transaction('tables', 'readwrite'); tx.objectStore('tables').clear(); tx.oncomplete = res; });
+}
+const versionOf = (meta, table, season) => meta.filter((m) => m.table_name === table && (!season || m.season_id === season || m.season_id === '*'))
+  .map((m) => m.last_updated).sort().pop() || '';
+
+async function loadTable(force) {
+  const table = $('table').value, season = $('season').value.trim(), chunk = Math.max(500, Number($('chunk').value) || 8000);
+  const t0 = performance.now();
+  if (table === 'metadata') { const m = await readMetadata(); show(m, { source: 'network', requests: 1, bytes: 0, ms: performance.now() - t0 }); return; }
+  const meta = await readMetadata().catch((e) => { log('讀不到 metadata（還沒跑匯入或 setup？）：' + e.message, 'dim'); return []; });
+  const key = table + '|' + (season || '*');
+  const version = versionOf(meta, table, season);
+  if (!force) {
+    const hit = await cacheGet(key).catch(() => null);
+    if (hit && version && hit.version === version) {
+      show(hit.rows, { source: 'IndexedDB 快取', requests: 1, bytes: 0, ms: performance.now() - t0, version });
+      return;
+    }
+    if (hit) log(`快取版本 ${hit.version || '（無）'} ≠ 最新 ${version || '（無）'} -> 重抓`, 'dim');
+  }
+  const { rows, stats } = await readTableFromSheets(table, season, chunk, meta);
+  await cachePut({ key, version, rows, savedAt: new Date().toISOString() }).catch((e) => log('寫入 IndexedDB 失敗：' + e.message, 'bad'));
+  show(rows, { source: 'Sheets API', requests: stats.requests + 1, bytes: stats.bytes, ms: performance.now() - t0, version });
+}
+
+function show(rows, s) {
+  $('stats').innerHTML = [
+    ['來源', s.source], ['列數', rows.length.toLocaleString()], ['請求數', s.requests + '（含 metadata）'],
+    ['傳輸', s.bytes ? (s.bytes / 1024 / 1024).toFixed(2) + ' MB' : '-'], ['耗時', Math.round(s.ms) + ' ms'], ['版本', s.version || '-'],
+  ].map(([k, v]) => `<span>${k} <b>${v}</b></span>`).join('');
+  const cols = rows.length ? Object.keys(rows[0]) : [];
+  const esc = (v) => String(v).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+  $('preview').hidden = !rows.length;
+  $('preview').innerHTML = `<table><thead><tr>${cols.map((c) => `<th>${esc(c)}</th>`).join('')}</tr></thead><tbody>${
+    rows.slice(0, 20).map((r) => `<tr>${cols.map((c) => `<td>${esc(r[c])}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+  log(`${$('table').value}：${rows.length} 列，來源 ${s.source}`, 'ok');
+}
+
+/* ---------- 交易 ---------- */
+function tradePayload(action) {
+  let body;
+  try { body = JSON.parse($('tradeJson').value); } catch (e) { throw new Error('交易 JSON 格式錯誤：' + e.message); }
+  return Object.assign({ action, scenario_id: Number($('scId').value) }, body);
+}
+function logTrade(r) {
+  if (!r.ok) return log(r, 'bad');
+  const head = r.passed === undefined ? '' : (r.passed ? '✔ 通過' : '✘ 擋下') + (r.status ? `（trade_id ${r.trade_id}，${r.status}）` : '');
+  const lines = [head, r.summary || ''];
+  (r.errors || []).forEach((e) => lines.push('  錯誤 ' + e.code + '：' + e.message));
+  (r.warnings || []).forEach((w) => lines.push('  提示 ' + w.code + '：' + w.message));
+  (r.teams || []).forEach((t) => lines.push(`  ${t.abbr}：${t.count_before} 人 → ${t.count_after} 人，薪資 $${t.payroll_before.toLocaleString()} → $${t.payroll_after.toLocaleString()}`));
+  log(lines.filter(Boolean).join('\n'), r.passed === false ? 'bad' : 'ok');
+}
+
+/* ---------- 按鈕 ---------- */
+const handlers = {
+  getPing: async () => log(await gasGet({ action: 'ping' }), 'ok'),
+  postPing: async () => log(await gasPost({ action: 'ping' }), 'ok'),
+  testWrite: async () => { const r = await gasPost({ action: 'testWrite', message: '測試寫入', client: navigator.userAgent.slice(0, 60) }); log(r, r.ok ? 'ok' : 'bad'); },
+  testWriteFail: async () => { const r = await gasPost({ action: 'testWrite', message: '這列不該出現', simulateFailure: true }); log(r, r.ok ? 'bad' : 'ok'); log('預期：上面是錯誤，且 _api_test 分頁沒有新增列', 'dim'); },
+  readMeta: async () => { $('table').value = 'metadata'; await loadTable(true); },
+  readTable: () => loadTable(false),
+  readTableFresh: () => loadTable(true),
+  clearCache: async () => { await cacheClear(); log('已清除 IndexedDB 快取', 'ok'); },
+  createScenario: async () => { const r = await gasPost({ action: 'createScenario', name: $('scName').value, base_date: $('scDate').value }); if (r.ok) $('scId').value = r.scenario_id; log(r, r.ok ? 'ok' : 'bad'); },
+  validateTrade: async () => logTrade(await gasPost(tradePayload('validateTrade'))),
+  submitTrade: async () => logTrade(await gasPost(tradePayload('submitTrade'))),
+  resetScenario: async () => { const r = await gasPost({ action: 'resetScenario', scenario_id: Number($('scId').value) }); log(r, r.ok ? 'ok' : 'bad'); },
+};
+document.querySelectorAll('button[data-act]').forEach((b) => b.addEventListener('click', async () => {
+  b.disabled = true;
+  try { await handlers[b.dataset.act](); } catch (e) { log(e.message || String(e), 'bad'); }
+  finally { b.disabled = false; }
+}));
+</script>
+</body>
+</html>

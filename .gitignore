@@ -1,0 +1,14 @@
+# 金鑰：等於試算表的編輯權限，絕對不能進版控
+importer/service_account.json
+*.json.key
+
+# 抓下來的原始資料與轉出的 CSV（可重新產生，檔案又大）
+importer/raw/
+importer/out/
+
+# Python / 系統
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db
+~$*.xlsx

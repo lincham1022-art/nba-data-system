@@ -1,0 +1,132 @@
+"""
+本機抓 NBA 資料（nba_api）-> raw/ 快取（可中斷續抓）
+
+用法
+  python fetch_nba.py --season 2025-26                 # 例行賽 + 季後賽，含逐場明細（各節比分、先發）
+  python fetch_nba.py --season 2024-25 --no-detail     # 只抓 3 個整季請求（最快，但沒有各節比分與先發）
+  python fetch_nba.py --season 2025-26 --birthdates   # 另外逐人抓個人資料：生日、身高、體重、位置、國籍（約 600 次請求，10 到 15 分鐘）
+
+請求數 - 整季 3 次（球員單場、球隊單場、球員名單）+ 明細每場 2 次（約 2600 次，一季約 1 小時）
+每次請求後 sleep，已抓過的檔案不會重抓，被擋 IP 就停一陣子再跑同一行指令
+"""
+import argparse
+import json
+import random
+import time
+from pathlib import Path
+
+from nba_api.stats.endpoints import (
+    boxscoresummaryv3,
+    boxscoretraditionalv3,
+    commonplayerinfo,
+    leaguegamelog,
+    playerindex,
+)
+
+RAW = Path(__file__).parent / "raw"
+SEASON_TYPES = {"Regular": "Regular Season", "Playoffs": "Playoffs"}
+
+
+def cached(path: Path, fn, sleep: float, retries: int = 3):
+    """有快取就讀檔，沒有就呼叫 API 存檔。失敗會退避重試。"""
+    if path.exists():
+        return json.loads(path.read_text(encoding="utf-8"))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    for attempt in range(1, retries + 1):
+        try:
+            data = fn()
+            path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+            time.sleep(sleep + random.uniform(0, sleep / 2))
+            return data
+        except (AttributeError, TypeError, KeyError) as e:
+            # 解析錯誤（回應內容缺欄位）：同一場重試只會得到同樣結果 -> 略過該場，記錄後繼續
+            print(f"  ! {path.name} 回應資料不完整，略過（{type(e).__name__}: {e}）")
+            path.write_text("{}", encoding="utf-8")
+            with open(RAW / "skipped.txt", "a", encoding="utf-8") as f:
+                f.write(f"{path.parent.name}/{path.name}\t{type(e).__name__}: {e}\n")
+            time.sleep(sleep)
+            return {}
+        except Exception as e:  # 連線逾時、被擋等
+            wait = 10 * attempt
+            print(f"  ! {path.name} 第 {attempt} 次失敗：{e}；{wait} 秒後重試")
+            time.sleep(wait)
+    raise SystemExit(f"連續失敗，先停下（可能被擋 IP）。稍後再跑同一行指令會從 {path.name} 續抓。")
+
+
+def frames(endpoint) -> dict:
+    """把 nba_api 回應轉成 {資料集名稱: [ {欄位: 值}, ... ]}"""
+    return {k: v for k, v in endpoint.get_normalized_dict().items()}
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--season", required=True, help="例如 2025-26")
+    ap.add_argument("--types", default="Regular,Playoffs")
+    ap.add_argument("--no-detail", action="store_true", help="不抓逐場明細")
+    ap.add_argument("--birthdates", action="store_true")
+    ap.add_argument("--sleep", type=float, default=0.8)
+    a = ap.parse_args()
+
+    base = RAW / a.season
+    for t in a.types.split(","):
+        st = SEASON_TYPES[t]
+        print(f"[{a.season} {t}] 球員單場 / 球隊單場")
+        cached(base / f"gamelog_P_{t}.json",
+               lambda: frames(leaguegamelog.LeagueGameLog(season=a.season, season_type_all_star=st,
+                                                          player_or_team_abbreviation="P", timeout=60)), a.sleep)
+        cached(base / f"gamelog_T_{t}.json",
+               lambda: frames(leaguegamelog.LeagueGameLog(season=a.season, season_type_all_star=st,
+                                                          player_or_team_abbreviation="T", timeout=60)), a.sleep)
+
+    print(f"[{a.season}] 球員名單 PlayerIndex")
+    pidx = cached(base / "playerindex.json",
+                  lambda: frames(playerindex.PlayerIndex(season=a.season, timeout=60)), a.sleep)
+
+    # 中立場地（NBA Cup 準決賽、海外例行賽）兩隊的 MATCHUP 都是「@」-> 抓 summary 取得官方指定的主隊
+    for t in a.types.split(","):
+        log = json.loads((base / f"gamelog_T_{t}.json").read_text(encoding="utf-8"))
+        marks = {}
+        for r in log["LeagueGameLog"]:
+            marks.setdefault(r["GAME_ID"], []).append(" vs. " in r["MATCHUP"])
+        odd = [g for g, m in marks.items() if len(m) == 2 and m[0] == m[1]]
+        if odd:
+            print(f"[{a.season} {t}] 中立場地 {len(odd)} 場，補抓 summary 以確認主隊")
+        for gid in odd:
+            cached(base / "summary" / f"{gid}.json",
+                   lambda: frames(boxscoresummaryv3.BoxScoreSummaryV3(game_id=gid, timeout=60)), a.sleep)
+
+    if not a.no_detail:
+        game_ids = set()
+        for t in a.types.split(","):
+            log = json.loads((base / f"gamelog_T_{t}.json").read_text(encoding="utf-8"))
+            game_ids |= {r["GAME_ID"] for r in log["LeagueGameLog"]}
+        game_ids = sorted(game_ids)
+        print(f"[{a.season}] 逐場明細 {len(game_ids)} 場 x 2 請求（已抓過的會跳過）")
+        for i, gid in enumerate(game_ids, 1):
+            cached(base / "summary" / f"{gid}.json",
+                   lambda: frames(boxscoresummaryv3.BoxScoreSummaryV3(game_id=gid, timeout=60)), a.sleep)
+            cached(base / "box" / f"{gid}.json",
+                   lambda: frames(boxscoretraditionalv3.BoxScoreTraditionalV3(game_id=gid, timeout=60)), a.sleep)
+            if i % 50 == 0:
+                print(f"  {i}/{len(game_ids)}")
+
+    if a.birthdates:
+        # 以「有出賽的球員」為準（PlayerIndex 沒列到的人也要補）
+        ids = set()
+        for t in a.types.split(","):
+            log = json.loads((base / f"gamelog_P_{t}.json").read_text(encoding="utf-8"))
+            ids |= {r["PLAYER_ID"] for r in log["LeagueGameLog"]}
+        ids = sorted(ids)
+        print(f"[{a.season}] 球員個人資料（生日、身高、體重、國籍、選秀年）{len(ids)} 人，已抓過的跳過")
+        for pid in ids:
+            cached(RAW / "playerinfo" / f"{pid}.json",
+                   lambda: frames(commonplayerinfo.CommonPlayerInfo(player_id=pid, timeout=60)), a.sleep)
+
+    sk = RAW / "skipped.txt"
+    if sk.exists():
+        print(f"提醒：有 {len(sk.read_text(encoding='utf-8').splitlines())} 個請求資料不完整被略過，清單在 {sk}")
+    print("完成 -> 下一步：python transform.py --seasons", a.season)
+
+
+if __name__ == "__main__":
+    main()
