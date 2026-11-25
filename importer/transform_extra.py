@@ -63,7 +63,8 @@ def read_csv(name):
 
 def norm(name: str) -> str:
     """去重音、小寫、去標點與 Jr./III 等字尾 -> 用來比對姓名"""
-    s = unicodedata.normalize("NFKD", name or "").encode("ascii", "ignore").decode()
+    name = (name or "").translate(str.maketrans("ёЁеЕаАоОсСрРхХ", "eEeEaAoOcCpPxX"))  # 俄文字母（Dёmin）
+    s = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode()
     s = re.sub(r"[^a-z ]", "", s.lower().replace("-", " "))
     words = [w for w in s.split() if w not in ("jr", "sr", "ii", "iii", "iv", "v")]
     return " ".join(words)
@@ -90,6 +91,22 @@ class People:
         ids = self.by_name.get(norm(name), [])
         if len(ids) == 1:
             return ids[0]
+        if not ids:
+            # 備援：拼法不同（Ron Holland / Ronald Holland II、Hugo González Peña / Hugo Gonzalez）
+            # 名字是前綴關係，且姓氏相同或是對方姓氏的開頭 -> 只有一人符合才算
+            w = norm(name).split()
+            if len(w) >= 2:
+                first, rest = w[0], w[1:]
+                cand = set()
+                for key, pids in self.by_name.items():
+                    k = key.split()
+                    if len(k) < 2 or not (k[0].startswith(first) or first.startswith(k[0])):
+                        continue
+                    if k[1:] == rest[:len(k) - 1] or rest == k[1:len(rest) + 1] or "".join(k[1:]) == "".join(rest) \
+                            or rest[-1] == k[-1]:
+                        cand.update(pids)
+                if len(cand) == 1:
+                    return cand.pop()
         unmatched.append(f"{source}\t{name}\t{'同名多人' if ids else '找不到'}")
         return None
 
