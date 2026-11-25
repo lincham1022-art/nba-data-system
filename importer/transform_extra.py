@@ -10,7 +10,7 @@ raw/（逐回合犯規、選秀、網頁表格）-> out/ 其餘資料表 CSV
   player_advanced_stats.csv Basketball-Reference 進階數據（PER、WS、WS48、BPM、VORP；EPM 為付費資料不抓）
   discipline_events.csv     逐回合紀錄中的技術犯規、惡意犯規、驅逐（球員才算，教練與球隊技術犯規不計）
   suspensions.csv           由犯規累積推算的自動禁賽（個案禁賽請手動補在 manual_suspensions.csv）
-  injuries.csv              Pro Sports Transactions 因傷缺陣 -> 回歸
+  injuries.csv              NBA 官方每日傷病報告（同部位、連續出現 = 一段傷病；下一場不在報告上 = 回歸日）
   draft_picks.csv           該季結束後的選秀（current_team = 選秀當晚使用該籤的球隊）
   out/unmatched_names.txt   網頁上的名字對不到 players 的清單（請人工看一下）
 
@@ -292,7 +292,161 @@ def build_suspensions(events, games):
     return out
 
 
-# ---------- injuries ----------
+# ---------- injuries（NBA 官方每日傷病報告 PDF）----------
+
+STATUSES = {"Out", "Doubtful", "Questionable", "Probable", "Available"}
+
+
+def parse_injury_pdf(path):
+    """NBA 官方傷病報告 PDF -> [{date, team, player, status, reason}]
+    用字的 x 座標判斷欄位；日期、隊伍只寫在每組的第一行 -> 依順序往下帶；
+    原因太長會折成上下兩行（垂直置中）-> 併到最近的球員列"""
+    import pdfplumber
+    rows, ctx, bounds = [], {"date": "", "team": ""}, None
+    with pdfplumber.open(path) as pdf:
+        for page in pdf.pages:
+            ws = page.extract_words(x_tolerance=1.5, y_tolerance=2)
+            xs = {}
+            for w in ws:
+                key = {"Matchup": "matchup", "Team": "team", "Player": "player", "Current": "status",
+                       "Reason": "reason"}.get(w["text"])
+                if key and key not in xs:
+                    xs[key] = w["x0"]
+                if w["text"] == "Time" and "time" not in xs:
+                    xs["time"] = w["x0"] - 30
+            if len(xs) >= 5:
+                bounds = sorted((v - 3, k) for k, v in xs.items())
+            if not bounds:
+                continue
+
+            def col(x):
+                c = "date"
+                for b, k in bounds:
+                    if x >= b:
+                        c = k
+                return c
+
+            top_cut = max([w["bottom"] for w in ws if w["text"] in ("Reason", "Report:")] or [0]) + 2
+            foot = [w["top"] for w in ws if w["text"].startswith("Page")]
+            bottom_cut = (min(foot) - 2) if foot else page.height - 45
+            lines = defaultdict(lambda: defaultdict(list))
+            for w in ws:
+                if top_cut <= w["top"] <= bottom_cut:
+                    lines[round(w["top"])][col(w["x0"])].append(w["text"])
+            tops = sorted(lines)
+            anchors = [t for t in tops if any(s in STATUSES for s in lines[t].get("status", []))]
+            if not anchors:
+                for t in tops:  # 整頁都是未提交的球隊，只更新日期
+                    if lines[t].get("date"):
+                        ctx["date"] = " ".join(lines[t]["date"])
+                continue
+            parts = {a: defaultdict(list) for a in anchors}
+            for t in tops:
+                cells = lines[t]
+                if "SUBMITTED" in " ".join(cells.get("reason", [])):
+                    continue  # 未提交報告的球隊（只有隊名，沒有球員）
+                near = min(anchors, key=lambda a: abs(a - t))
+                for k in ("player", "status", "reason"):
+                    if cells.get(k):
+                        parts[near][k].append((t, " ".join(cells[k])))
+            ai = 0
+            for t in tops:  # 依順序更新日期、隊伍；遇到球員列就輸出
+                cells = lines[t]
+                if cells.get("date"):
+                    ctx["date"] = " ".join(cells["date"])
+                if cells.get("team"):
+                    ctx["team"] = " ".join(cells["team"])
+                if ai < len(anchors) and t == anchors[ai]:
+                    p = parts[t]
+                    get = lambda k: " ".join(s for _, s in sorted(p[k])).strip()
+                    status = next((s for s in get("status").split() if s in STATUSES), "")
+                    rows.append({"date": ctx["date"], "team": ctx["team"], "player": get("player"),
+                                 "status": status, "reason": get("reason")})
+                    ai += 1
+    return rows
+
+
+
+SEVERITY = {"Out": 4, "Doubtful": 3, "Questionable": 2, "Probable": 1}
+
+
+def build_injuries_from_reports(season, people, teams, games):
+    base = RAW / "web" / "injury_report"
+    pdfs = sorted(base.glob("*.pdf")) if base.exists() else []
+    if not pdfs:
+        return None
+    name2id = {}
+    for t in teams.values():
+        name2id[f"{t['city']} {t['name']}"] = t["id"]
+        name2id[t["name"]] = t["id"]
+    name2id["LA Clippers"] = name2id.get("Clippers")
+
+    def team_id(s):
+        if s in name2id:
+            return name2id[s]
+        return next((v for k, v in name2id.items() if s.endswith(k)), None)
+
+    sched = defaultdict(list)  # 球隊的比賽日
+    for g in games:
+        for t in (g["home_team_id"], g["away_team_id"]):
+            sched[int(t)].append(g["game_date"])
+    for v in sched.values():
+        v.sort()
+
+    # 同一人同一比賽日可能出現在前一天、當天兩份報告 -> 以較晚那份為準
+    latest = {}
+    for i, p in enumerate(pdfs, 1):
+        try:
+            rows = parse_injury_pdf(p)
+        except Exception as e:
+            print(f"  ! {p.name} 解析失敗：{e}")
+            continue
+        for r in rows:
+            if not r["reason"].startswith("Injury/Illness") or r["status"] not in SEVERITY:
+                continue
+            m = re.match(r"(\d{2})/(\d{2})/(\d{4})", r["date"])
+            if not m:
+                continue
+            gd = f"{m.group(3)}-{m.group(1)}-{m.group(2)}"
+            last, _, first = r["player"].partition(",")
+            pid = people.find(f"{first.strip()} {last.strip()}", "injury_report")
+            tid = team_id(r["team"])
+            if pid and tid:
+                body = re.sub(r"^Injury/Illness\s*-\s*", "", r["reason"]).strip(" -;")
+                latest[(pid, gd)] = {"team": tid, "status": r["status"], "body": body}
+        if i % 30 == 0:
+            print(f"  傷病報告 {i}/{len(pdfs)}")
+
+    by_player = defaultdict(list)
+    for (pid, gd), v in latest.items():
+        by_player[pid].append((gd, v))
+    out = []
+    for pid, lst in by_player.items():
+        lst.sort()
+        cur = None
+        for gd, v in lst:
+            part = v["body"].split(";")[0].strip().lower()
+            team_days = sched.get(v["team"], [])
+            # 同部位、而且中間球隊沒有「他不在報告上」的比賽 -> 同一次受傷
+            if cur and cur["_part"] == part and cur["_team"] == v["team"] and \
+                    not any(cur["_last"] < d < gd for d in team_days):
+                cur["_last"] = gd
+                if SEVERITY[v["status"]] > SEVERITY[cur["status"]]:
+                    cur["status"] = v["status"]
+                continue
+            cur = {"player_id": pid, "reported_date": gd, "body_part": v["body"][:100], "status": v["status"],
+                   "expected_return": "", "resolved_date": "", "_part": part, "_team": v["team"], "_last": gd}
+            out.append(cur)
+    for x in out:
+        nxt = [d for d in sched.get(x["_team"], []) if d > x["_last"]]
+        x["resolved_date"] = nxt[0] if nxt else ""  # 下一場不在報告上 = 回歸；季末仍在報告上 = 空白
+        x["status"] = x["status"].lower()
+    out.sort(key=lambda x: (x["reported_date"], x["player_id"]))
+    for i, x in enumerate(out, 1):
+        x["injury_id"] = i
+    print(f"  傷病報告 {len(pdfs)} 份 -> {len(latest)} 人次 -> {len(out)} 段傷病")
+    return out
+
 
 def build_injuries(season, people, teams):
     base = RAW / "web" / "injuries"
@@ -391,7 +545,8 @@ def main():
     built = {
         "contracts": build_contracts(a.season, teams, people, stints),
         "player_advanced_stats": build_advanced(a.season, people, games),
-        "injuries": build_injuries(a.season, people, teams),
+        "injuries": build_injuries_from_reports(a.season, people, teams, games)
+        or build_injuries(a.season, people, teams),
         "draft_picks": build_draft(a.season, teams),
     }
     built["discipline_events"], built["suspensions"] = build_discipline(a.season, people, games)
