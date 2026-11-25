@@ -4,6 +4,8 @@
 用法
   python fetch_nba.py --season 2025-26                 # 例行賽 + 季後賽，含逐場明細（各節比分、先發）
   python fetch_nba.py --season 2024-25 --no-detail     # 只抓 3 個整季請求（最快，但沒有各節比分與先發）
+  python fetch_nba.py --season 2025-26 --pbp --no-detail   # 逐回合紀錄只留犯規、驅逐（discipline_events 用，約 1315 次請求）
+  python fetch_nba.py --season 2025-26 --draft --no-detail # 該季結束後的選秀結果（draft_picks 用，1 次請求）
   python fetch_nba.py --season 2025-26 --birthdates   # 另外逐人抓個人資料：生日、身高、體重、位置、國籍（約 600 次請求，10 到 15 分鐘）
 
 請求數 - 整季 3 次（球員單場、球隊單場、球員名單）+ 明細每場 2 次（約 2600 次，一季約 1 小時）
@@ -16,10 +18,13 @@ import time
 from pathlib import Path
 
 from nba_api.stats.endpoints import (
+    boxscoresummaryv2,
     boxscoresummaryv3,
     boxscoretraditionalv3,
     commonplayerinfo,
+    drafthistory,
     leaguegamelog,
+    playbyplayv3,
     playerindex,
 )
 
@@ -64,6 +69,8 @@ def main():
     ap.add_argument("--types", default="Regular,Playoffs")
     ap.add_argument("--no-detail", action="store_true", help="不抓逐場明細")
     ap.add_argument("--birthdates", action="store_true")
+    ap.add_argument("--pbp", action="store_true", help="逐回合紀錄（只存犯規與驅逐）")
+    ap.add_argument("--draft", action="store_true", help="球季結束後的選秀結果")
     ap.add_argument("--sleep", type=float, default=0.8)
     a = ap.parse_args()
 
@@ -109,6 +116,38 @@ def main():
                    lambda: frames(boxscoretraditionalv3.BoxScoreTraditionalV3(game_id=gid, timeout=60)), a.sleep)
             if i % 50 == 0:
                 print(f"  {i}/{len(game_ids)}")
+
+    # 新版 summary 資料不完整的場次 -> 改用舊版 v2 補抓各節比分
+    bad = [p.stem for p in (base / "summary").glob("*.json") if p.read_text(encoding="utf-8").strip() == "{}"]
+    if bad:
+        print(f"[{a.season}] {len(bad)} 場 summary 不完整，改用舊版 v2 補抓各節比分")
+        for gid in sorted(bad):
+            cached(base / "summary_v2" / f"{gid}.json",
+                   lambda: frames(boxscoresummaryv2.BoxScoreSummaryV2(game_id=gid, timeout=60)), a.sleep)
+
+    if a.pbp:
+        game_ids = set()
+        for t in a.types.split(","):
+            log = json.loads((base / f"gamelog_T_{t}.json").read_text(encoding="utf-8"))
+            game_ids |= {r["GAME_ID"] for r in log["LeagueGameLog"]}
+        game_ids = sorted(game_ids)
+        print(f"[{a.season}] 逐回合紀錄 {len(game_ids)} 場（只存犯規、驅逐，已抓過的跳過）")
+
+        def fouls_only(gid):
+            d = frames(playbyplayv3.PlayByPlayV3(game_id=gid, timeout=60))
+            keep = [r for r in d.get("PlayByPlay", []) if (r.get("actionType") or "") in ("Foul", "Ejection")]
+            return {"PlayByPlay": keep}
+
+        for i, gid in enumerate(game_ids, 1):
+            cached(base / "pbp" / f"{gid}.json", lambda: fouls_only(gid), a.sleep)
+            if i % 50 == 0:
+                print(f"  {i}/{len(game_ids)}")
+
+    if a.draft:
+        year = str(int(a.season[:4]) + 1)
+        print(f"[{a.season}] {year} 選秀結果")
+        cached(base / f"draft_{year}.json",
+               lambda: frames(drafthistory.DraftHistory(season_year_nullable=year, timeout=60)), a.sleep)
 
     if a.birthdates:
         # 以「有出賽的球員」為準（PlayerIndex 沒列到的人也要補）

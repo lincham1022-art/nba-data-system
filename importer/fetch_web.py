@@ -1,0 +1,145 @@
+"""
+抓 nba_api 沒有的資料（網頁表格）-> raw/web/ 快取（可中斷續抓）
+
+用法
+  py fetch_web.py --season 2025-26                 # 全部
+  py fetch_web.py --season 2025-26 --only bbref    # 只抓 Basketball-Reference（薪資 30 頁 + 進階數據 1 頁，約 3 分鐘）
+  py fetch_web.py --season 2025-26 --only injury_report --limit 1   # NBA 官方傷病報告 PDF，先抓 1 天測試
+  py fetch_web.py --season 2025-26 --only injury_report             # 整季（約 170 個比賽日）
+
+來源
+  Basketball-Reference - 各隊薪資 /teams/<隊>/<年>.html、進階數據 /leagues/NBA_<年>_advanced.html
+                         （網站限制每分鐘 20 次請求，這裡每次間隔 4 秒）
+  Pro Sports Transactions - 因傷缺陣 / 回歸的異動紀錄（Missed games due to injury）
+"""
+import argparse
+import random
+import time
+from pathlib import Path
+
+import requests
+
+RAW = Path(__file__).parent / "raw" / "web"
+HERE_OUT = Path(__file__).parent / "out"
+UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                    "(KHTML, like Gecko) Chrome/131.0 Safari/537.36 (student database course project)"}
+# NBA 官方縮寫 -> Basketball-Reference 縮寫（只有這 3 隊不同）
+BBREF_ABBR = {"BKN": "BRK", "CHA": "CHO", "PHX": "PHO"}
+NBA_ABBR = ["ATL", "BOS", "BKN", "CHA", "CHI", "CLE", "DAL", "DEN", "DET", "GSW", "HOU", "IND", "LAC", "LAL",
+            "MEM", "MIA", "MIL", "MIN", "NOP", "NYK", "OKC", "ORL", "PHI", "PHX", "POR", "SAC", "SAS", "TOR",
+            "UTA", "WAS"]
+
+
+def get(url: str, path: Path, sleep: float, retries: int = 3) -> str:
+    if path.exists():
+        return path.read_text(encoding="utf-8")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    for attempt in range(1, retries + 1):
+        try:
+            r = requests.get(url, headers=UA, timeout=60)
+            if r.status_code == 429:
+                raise RuntimeError("429 請求太頻繁（被限流）")
+            r.raise_for_status()
+            r.encoding = r.encoding or "utf-8"
+            path.write_text(r.text, encoding="utf-8")
+            time.sleep(sleep + random.uniform(0, 1))
+            return r.text
+        except Exception as e:
+            wait = 30 * attempt
+            print(f"  ! {path.name} 第 {attempt} 次失敗：{e}；{wait} 秒後重試")
+            time.sleep(wait)
+    raise SystemExit(f"連續失敗，先停下。稍後重跑同一行會從 {path.name} 續抓。")
+
+
+def fetch_bbref(season: str):
+    year = int(season[:4]) + 1  # 2025-26 -> 2026
+    print(f"[bbref] 進階數據 {year}")
+    get(f"https://www.basketball-reference.com/leagues/NBA_{year}_advanced.html",
+        RAW / f"bbref_advanced_{year}.html", 4)
+    print(f"[bbref] 30 隊薪資 {year}")
+    for i, ab in enumerate(NBA_ABBR, 1):
+        b = BBREF_ABBR.get(ab, ab)
+        get(f"https://www.basketball-reference.com/teams/{b}/{year}.html", RAW / f"bbref_team_{ab}_{year}.html", 4)
+        if i % 10 == 0:
+            print(f"  {i}/30")
+
+
+def fetch_injuries(season: str):
+    y = int(season[:4])
+    begin, end = f"{y}-10-01", f"{y + 1}-06-30"
+    print(f"[injuries] {begin} ~ {end}（每頁 25 筆，抓到沒有資料為止）")
+    start = 0
+    while True:
+        url = ("https://www.prosportstransactions.com/basketball/Search/SearchResults.php?"
+               f"Player=&Team=&BeginDate={begin}&EndDate={end}&InjuriesChkBx=yes&Submit=Search&start={start}")
+        html = get(url, RAW / "injuries" / f"{season}_{start:05d}.html", 2)
+        n = html.count("<tr") - 1
+        if start % 500 == 0:
+            print(f"  第 {start} 筆起")
+        if n <= 0 or "datatable" not in html.lower() and start > 0:
+            break
+        if f"start={start + 25}" not in html:  # 沒有下一頁連結
+            break
+        start += 25
+    print(f"  共 {start // 25 + 1} 頁")
+
+
+def fetch_injury_reports(season: str, limit: int = 0):
+    """NBA 官方每日傷病報告 PDF（比賽日下午 5 點 ET 那份）。網址格式歷年有改過，依序嘗試"""
+    import csv as _csv
+    games = HERE_OUT / "games.csv"
+    if not games.exists():
+        raise SystemExit("找不到 out/games.csv，先跑 transform.py")
+    with open(games, encoding="utf-8") as f:
+        days = sorted({r["game_date"] for r in _csv.DictReader(f) if r["season_id"] == season})
+    if limit:
+        days = days[:limit]
+    base = RAW / "injury_report"
+    base.mkdir(parents=True, exist_ok=True)
+    print(f"[injury_report] {len(days)} 個比賽日（已抓過的跳過）")
+    miss = []
+    for i, d in enumerate(days, 1):
+        path = base / f"{d}.pdf"
+        if path.exists() or (base / f"{d}.none").exists():
+            continue
+        ok = False
+        for suffix in ("05_00PM", "05PM", "04_45PM", "05_15PM", "05_30PM", "06_00PM", "01_30PM", "12_00PM"):
+            url = f"https://ak-static.cms.nba.com/referee/injury/Injury-Report_{d}_{suffix}.pdf"
+            try:
+                r = requests.get(url, headers=UA, timeout=60)
+            except Exception as e:
+                print(f"  ! {d} 連線失敗：{e}")
+                time.sleep(10)
+                continue
+            if r.status_code == 200 and r.content[:4] == b"%PDF":
+                path.write_bytes(r.content)
+                ok = True
+                break
+            time.sleep(0.5)
+        if not ok:
+            (base / f"{d}.none").write_text("", encoding="utf-8")
+            miss.append(d)
+        time.sleep(1)
+        if i % 20 == 0:
+            print(f"  {i}/{len(days)}")
+    print(f"  完成；找不到報告的日子 {len(miss)} 天" + (f"（例：{miss[:5]}）" if miss else ""))
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--season", required=True)
+    ap.add_argument("--only", choices=["bbref", "injuries", "injury_report"])
+    ap.add_argument("--limit", type=int, default=0, help="injury_report 只抓前幾天（測試用）")
+    a = ap.parse_args()
+    if a.only == "injury_report":
+        fetch_injury_reports(a.season, a.limit)
+        return
+    if a.only in (None, "bbref"):
+        fetch_bbref(a.season)
+    if a.only == "injuries":  # Pro Sports Transactions 會擋程式（403），預設不跑，改用 injury_report
+        fetch_injuries(a.season)
+    print("完成 -> 下一步：py transform_extra.py --season", a.season)
+
+
+if __name__ == "__main__":
+    main()

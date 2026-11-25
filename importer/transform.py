@@ -80,6 +80,21 @@ def weight_kg(w):
         return None
 
 
+def load_manual():
+    """manual_linescore.csv：game_id,team_id,q1,q2,q3,q4（API 都抓不到時手動補，例如照 nba.com 比賽頁填）"""
+    p = HERE / "manual_linescore.csv"
+    out = defaultdict(dict)
+    if p.exists():
+        with open(p, encoding="utf-8") as f:
+            for r in csv.DictReader(f):
+                if r.get("game_id") and r.get("q1"):
+                    out[int(r["game_id"])][int(r["team_id"])] = [int(r[f"q{i}"]) for i in range(1, 5)]
+    return out
+
+
+MANUAL = load_manual()
+
+
 def build_season(season: str):
     base = RAW / season
     games, pgs = {}, []
@@ -109,14 +124,22 @@ def build_season(season: str):
         row = {"game_id": g, "season_id": season, "game_date": home["GAME_DATE"][:10],
                "home_team_id": home["TEAM_ID"], "away_team_id": away["TEAM_ID"],
                "home_score": home["PTS"], "away_score": away["PTS"], "game_type": t}
+        qs_by_team = {}
         if summ and summ.get("LineScore"):
-            for side, tid in (("home", home["TEAM_ID"]), ("away", away["TEAM_ID"])):
-                ls = next((x for x in summ["LineScore"] if x["teamId"] == tid), None)
-                if ls:
-                    qs = [ls.get(f"period{i}Score") or 0 for i in range(1, 5)]
-                    for i, q in enumerate(qs, 1):
-                        row[f"{side}_q{i}"] = q
-                    row[f"{side}_ot"] = row[f"{side}_score"] - sum(qs)
+            for x in summ["LineScore"]:
+                qs_by_team[x["teamId"]] = [x.get(f"period{i}Score") or 0 for i in range(1, 5)]
+        v2 = load(base / "summary_v2" / f"{str(g).zfill(10)}.json")
+        if v2 and v2.get("LineScore"):  # 新版缺資料時的備援
+            for x in v2["LineScore"]:
+                if x["TEAM_ID"] not in qs_by_team and x.get("PTS_QTR1") is not None:
+                    qs_by_team[x["TEAM_ID"]] = [x.get(f"PTS_QTR{i}") or 0 for i in range(1, 5)]
+        qs_by_team.update(MANUAL.get(g, {}))  # 手動填的最優先
+        for side, tid in (("home", home["TEAM_ID"]), ("away", away["TEAM_ID"])):
+            if tid in qs_by_team:
+                qs = qs_by_team[tid]
+                for i, q in enumerate(qs, 1):
+                    row[f"{side}_q{i}"] = q
+                row[f"{side}_ot"] = row[f"{side}_score"] - sum(qs)
         games[g] = row
 
     for t in TYPES:

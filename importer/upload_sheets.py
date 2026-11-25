@@ -9,6 +9,7 @@ out/*.csv -> Google Sheets（批次寫入）+ 更新 metadata 分頁
 用法
   python upload_sheets.py --sheet <試算表 ID>
   python upload_sheets.py --sheet <ID> --tables games,player_game_stats   # 只傳部分表
+  python upload_sheets.py --sheet <ID> --tables contracts,injuries --skip-validate   # 其他表（transform_extra.py 已檢查過）
   python upload_sheets.py --sheet <ID> --skip-validate                     # 不建議
 
 行為
@@ -29,7 +30,9 @@ import gspread
 HERE = Path(__file__).parent
 OUT = HERE / "out"
 CHUNK = 5000  # 每次寫入列數（避免單次請求過大）
-DATE_COLS = {"games": ["game_date"], "players": ["birth_date"], "roster_stints": ["start_date", "end_date"]}
+DATE_COLS = {"games": ["game_date"], "players": ["birth_date"], "roster_stints": ["start_date", "end_date"],
+             "player_advanced_stats": ["as_of_date"], "discipline_events": ["event_date"],
+             "suspensions": ["start_date"], "injuries": ["reported_date", "expected_return", "resolved_date"]}
 TEXT_COLS = {"season_id", "game_type", "first_name", "last_name", "position", "country",
              "start_reason", "end_reason", "game_date", "birth_date", "start_date", "end_date"}
 META_HEADER = ["table_name", "season_id", "start_row", "end_row", "row_count", "last_updated"]
@@ -42,7 +45,10 @@ def typed(col, v):
         return v == "TRUE"
     if col in TEXT_COLS:
         return v
-    f = float(v)
+    try:
+        f = float(v)
+    except ValueError:
+        return v  # 文字欄位（reason、body_part、status ...）
     return int(f) if f.is_integer() else f
 
 
