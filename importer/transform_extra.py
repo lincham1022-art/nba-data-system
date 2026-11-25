@@ -94,10 +94,20 @@ class People:
         return None
 
 
+def fix_encoding(html: str) -> str:
+    """舊版 fetch_web.py 用 ISO-8859-1 存檔，Jokić 會變 JokiÄ -> 還原成 UTF-8"""
+    if "Ã" in html or "Ä" in html or "Å" in html:
+        try:
+            return html.encode("latin-1").decode("utf-8")
+        except (UnicodeEncodeError, UnicodeDecodeError):
+            pass
+    return html
+
+
 def read_tables(html: str):
     """pandas.read_html，連同 Basketball-Reference 藏在註解裡的表格一起讀"""
     import pandas as pd
-    html = html.replace("<!--", "").replace("-->", "")
+    html = fix_encoding(html).replace("<!--", "").replace("-->", "")
     return pd.read_html(StringIO(html), extract_links=None)
 
 
@@ -118,7 +128,9 @@ def build_contracts(season, teams, people, stints):
         table = None
         for df in read_tables(p.read_text(encoding="utf-8")):
             cols = [str(c[-1] if isinstance(c, tuple) else c) for c in df.columns]
-            if "Salary" in cols and "Player" in cols:
+            if "Salary" in cols:
+                # 球員欄沒有標題（Unnamed: 1）-> 薪資表的第 2 欄就是球員
+                cols[1] = "Player"
                 df.columns = cols
                 table = df
         if table is None:

@@ -186,6 +186,18 @@ def build_players(seasons, pgs_all):
                 "height_cm": height_cm(r.get("HEIGHT")), "weight_kg": weight_kg(r.get("WEIGHT")),
                 "birth_date": "", "draft_year": dy if str(dy).isdigit() else "",
                 "country": r.get("COUNTRY") or ""}
+    for season in seasons:  # 各隊名單：補上整季沒出賽、PlayerIndex 也沒列到的人
+        rdir = RAW / season / "roster"
+        for f in sorted(rdir.glob("*.json")) if rdir.exists() else []:
+            for r in (load(f) or {}).get("CommonTeamRoster", []):
+                pid = r["PLAYER_ID"]
+                ROSTER_TEAM[pid] = (season, r["TeamID"])
+                if pid not in players:
+                    first, _, last = (r.get("PLAYER") or "").partition(" ")
+                    players[pid] = {c: "" for c in COLS["players"]} | {
+                        "player_id": pid, "first_name": first, "last_name": last,
+                        "position": r.get("POSITION") or "", "height_cm": height_cm(r.get("HEIGHT")),
+                        "weight_kg": weight_kg(r.get("WEIGHT"))}
     used = {r["player_id"] for r in pgs_all}
     for r in pgs_all:  # 名單裡沒有、但有出賽的球員 -> 用 gamelog 的姓名補
         if r["player_id"] not in players:
@@ -209,13 +221,20 @@ def build_players(seasons, pgs_all):
         for k, v in fill.items():
             if p.get(k) in ("", None) and v not in ("", None):
                 p[k] = v
-    # 只保留有出賽的球員，控制 players 表大小（試算表驗證範圍到第 1500 列）
-    return {pid: p for pid, p in players.items() if pid in used}
+    # 保留有出賽的球員 + 整季掛在名單上卻沒出賽的（例如整季養傷），傷病看板與模擬交易要用到
+    rostered = {pid for pid, (_, t) in ROSTER_TEAM.items() if t}
+    return {pid: p for pid, p in players.items() if pid in used or pid in rostered}
 
 
-def build_stints(games_all, pgs_all):
+ROSTER_TEAM = {}  # player_id -> (球季, 季末所屬球隊)，來自 PlayerIndex
+
+
+def build_stints(games_all, pgs_all, player_ids=()):
     gdate = {g["game_id"]: g["game_date"] for g in games_all}
     season_end = max(gdate.values())
+    season_start = {}
+    for g in games_all:
+        season_start[g["season_id"]] = min(season_start.get(g["season_id"], g["game_date"]), g["game_date"])
     apps = defaultdict(list)
     for r in pgs_all:
         apps[r["player_id"]].append((gdate[r["game_id"]], r["team_id"]))
@@ -235,6 +254,13 @@ def build_stints(games_all, pgs_all):
         if date.fromisoformat(cur["end_date"]) >= last_day:
             cur["end_date"], cur["end_reason"] = "", ""  # 季末仍在隊上
         stints.append(cur)
+    # 整季沒出賽但掛在名單上的人：從開季到季末都算在該隊（原因 OTHER）
+    for pid in player_ids:
+        if pid not in apps and ROSTER_TEAM.get(pid, ("", 0))[1]:
+            season, tid = ROSTER_TEAM[pid]
+            if season in season_start:
+                stints.append({"player_id": pid, "team_id": tid, "start_date": season_start[season], "end_date": "",
+                               "start_reason": "OTHER", "end_reason": ""})
     stints.sort(key=lambda s: (s["start_date"], s["player_id"]))
     for i, s in enumerate(stints, 1):
         s["stint_id"] = i
@@ -264,8 +290,9 @@ def main():
         pgs_all += sorted(p, key=lambda x: (x["game_id"], x["team_id"], x["player_id"]))
     write("games", games_all)
     write("player_game_stats", pgs_all)
-    write("players", sorted(build_players(seasons, pgs_all).values(), key=lambda p: p["player_id"]))
-    write("roster_stints", build_stints(games_all, pgs_all))
+    players = build_players(seasons, pgs_all)
+    write("players", sorted(players.values(), key=lambda p: p["player_id"]))
+    write("roster_stints", build_stints(games_all, pgs_all, players.keys()))
     print("下一步 -> python validate.py")
 
 

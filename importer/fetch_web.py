@@ -40,7 +40,7 @@ def get(url: str, path: Path, sleep: float, retries: int = 3) -> str:
             if r.status_code == 429:
                 raise RuntimeError("429 請求太頻繁（被限流）")
             r.raise_for_status()
-            r.encoding = r.encoding or "utf-8"
+            r.encoding = "utf-8"  # 網站沒宣告編碼時 requests 會猜 ISO-8859-1，外國球員名字會變亂碼
             path.write_text(r.text, encoding="utf-8")
             time.sleep(sleep + random.uniform(0, 1))
             return r.text

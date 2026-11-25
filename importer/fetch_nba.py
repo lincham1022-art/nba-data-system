@@ -6,6 +6,7 @@
   python fetch_nba.py --season 2024-25 --no-detail     # 只抓 3 個整季請求（最快，但沒有各節比分與先發）
   python fetch_nba.py --season 2025-26 --pbp --no-detail   # 逐回合紀錄只留犯規、驅逐（discipline_events 用，約 1315 次請求）
   python fetch_nba.py --season 2025-26 --draft --no-detail # 該季結束後的選秀結果（draft_picks 用，1 次請求）
+  python fetch_nba.py --season 2025-26 --rosters --birthdates --no-detail  # 30 隊名單 + 名單上新球員的個人資料
   python fetch_nba.py --season 2025-26 --birthdates   # 另外逐人抓個人資料：生日、身高、體重、位置、國籍（約 600 次請求，10 到 15 分鐘）
 
 請求數 - 整季 3 次（球員單場、球隊單場、球員名單）+ 明細每場 2 次（約 2600 次，一季約 1 小時）
@@ -22,6 +23,7 @@ from nba_api.stats.endpoints import (
     boxscoresummaryv3,
     boxscoretraditionalv3,
     commonplayerinfo,
+    commonteamroster,
     drafthistory,
     leaguegamelog,
     playbyplayv3,
@@ -71,6 +73,7 @@ def main():
     ap.add_argument("--birthdates", action="store_true")
     ap.add_argument("--pbp", action="store_true", help="逐回合紀錄（只存犯規與驅逐）")
     ap.add_argument("--draft", action="store_true", help="球季結束後的選秀結果")
+    ap.add_argument("--rosters", action="store_true", help="30 隊名單（含整季沒出賽的人，30 次請求）")
     ap.add_argument("--sleep", type=float, default=0.8)
     a = ap.parse_args()
 
@@ -125,6 +128,14 @@ def main():
             cached(base / "summary_v2" / f"{gid}.json",
                    lambda: frames(boxscoresummaryv2.BoxScoreSummaryV2(game_id=gid, timeout=60)), a.sleep)
 
+    if a.rosters:
+        log = json.loads((base / "gamelog_T_Regular.json").read_text(encoding="utf-8"))
+        team_ids = sorted({r["TEAM_ID"] for r in log["LeagueGameLog"]})
+        print(f"[{a.season}] 30 隊名單")
+        for tid in team_ids:
+            cached(base / "roster" / f"{tid}.json",
+                   lambda: frames(commonteamroster.CommonTeamRoster(team_id=tid, season=a.season, timeout=60)), a.sleep)
+
     if a.pbp:
         game_ids = set()
         for t in a.types.split(","):
@@ -155,6 +166,8 @@ def main():
         for t in a.types.split(","):
             log = json.loads((base / f"gamelog_P_{t}.json").read_text(encoding="utf-8"))
             ids |= {r["PLAYER_ID"] for r in log["LeagueGameLog"]}
+        for f in (base / "roster").glob("*.json") if (base / "roster").exists() else []:
+            ids |= {r["PLAYER_ID"] for r in json.loads(f.read_text(encoding="utf-8")).get("CommonTeamRoster", [])}
         ids = sorted(ids)
         print(f"[{a.season}] 球員個人資料（生日、身高、體重、國籍、選秀年）{len(ids)} 人，已抓過的跳過")
         for pid in ids:
