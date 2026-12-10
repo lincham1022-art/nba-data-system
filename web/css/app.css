@@ -303,7 +303,8 @@ h2 { font-size: 19px; font-weight: 800; margin: 0 0 14px; }
 .topbar { background: var(--ink); }
 .topbar .wrap { max-width: 1240px; height: 54px; gap: 22px; }
 .topbar .brand { font-size: 16px; letter-spacing: .02em; text-decoration: none; }
-.topbar nav { gap: 2px; align-self: stretch; }
+.topbar nav { gap: 2px; align-self: stretch; scrollbar-width: none; }
+.topbar nav::-webkit-scrollbar { display: none; }
 .topbar nav a { color: #b8c2d3; border-radius: 0; padding: 0 9px; display: flex; align-items: center; border-bottom: 3px solid transparent; border-top: 3px solid transparent; text-decoration: none; }
 .topbar nav a:hover { background: transparent; color: #fff; }
 .topbar nav a.on { background: transparent; color: #fff; border-bottom-color: var(--ball); font-weight: 700; }
@@ -434,14 +435,16 @@ h1, .toolbar h1 { white-space: nowrap; min-width: max-content; }
 
 /* 今日之星、MVP、每週最佳：球隊色底 + 球員照 */
 .stars { gap: 10px; }
-.star, .star:first-child { position: relative; overflow: hidden; min-height: 190px; border: 0; border-radius: 6px; padding: 16px 130px 16px 18px; color: #fff;
+.star, .star:first-child { position: relative; overflow: hidden; min-height: 190px; border: 0; border-radius: 6px; padding: 16px 18px; padding-right: clamp(130px, 40%, 210px); color: #fff;
   background: linear-gradient(115deg, var(--tc, var(--ink)) 0%, color-mix(in srgb, var(--tc, var(--ink)) 45%, var(--ink)) 55%, var(--ink) 100%); }
 .star > * { position: relative; z-index: 1; }
-.star .headshot { position: absolute; z-index: 0; right: -18px; bottom: 0; height: 88%; width: auto; max-width: 62%; object-fit: contain; object-position: bottom right; }
+.star .headshot { position: absolute; z-index: 0; right: -28px; bottom: 0; height: 82%; width: auto; max-width: 58%; object-fit: contain; object-position: bottom right;
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 30%); mask-image: linear-gradient(to right, transparent 0, #000 30%); }
+.star .sub { text-shadow: 0 1px 6px rgba(0, 0, 0, .5); }
 .star .rank, .star .sub, .star .muted { color: rgba(255, 255, 255, .72); }
 .star a { color: #fff; text-decoration-color: rgba(255, 255, 255, .4); }
 .star .name a { text-decoration: none; }
-.star .big, .star:first-child .big { word-break: keep-all; font-size: 27px; color: #fff; text-shadow: 0 1px 12px rgba(0, 0, 0, .35); }
+.star .big, .star:first-child .big { word-break: keep-all; font-size: 25px; color: #fff; text-shadow: 0 1px 12px rgba(0, 0, 0, .35); }
 .star .badge { background: rgba(255, 255, 255, .16); color: #fff; }
 .star:first-child { box-shadow: inset 0 -4px 0 var(--ball); }
 
@@ -455,8 +458,8 @@ h1, .toolbar h1 { white-space: nowrap; min-width: max-content; }
 .site-foot .wrap { max-width: 1240px; margin: 0 auto; padding: 16px 20px 28px; }
 
 @media (max-width: 640px) {
-  .star, .star:first-child { padding-right: 118px; min-height: 170px; border-top: 0; }
-  .star .headshot { height: 76%; right: -24px; }
+  .star, .star:first-child { padding-right: 128px; min-height: 170px; border-top: 0; }
+  .star .headshot { height: 62%; right: -30px; }
   .profile-photo { width: 140px; }
   .scoreboard .logo .tlogo { width: 44px !important; height: 44px !important; }
 }
