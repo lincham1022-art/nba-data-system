@@ -276,3 +276,146 @@ label.chip.via { background: #f6f7f9; }
   .topbar .brand { display: none; }
   .scoreboard .score { font-size: 30px; }
 }
+
+/* =====================================================================
+ * 設計層（12/10）：球場節目單風格
+ *   深藍 --ink 當骨架、球的橘色只用在「目前位置」與焦點；數字用窄體 Big Shoulders Display
+ *   區塊不再包白卡片：用粗橫線開頭分段，數據磚改成無框大數字
+ *   比分卡做成計分板（整站唯一的深色區塊）
+ * ===================================================================== */
+@font-face { font-family: "Big Shoulders Display"; font-weight: 700; font-display: swap; src: url(../fonts/big-shoulders-display-latin-700-normal.woff2) format("woff2"); }
+@font-face { font-family: "Big Shoulders Display"; font-weight: 800; font-display: swap; src: url(../fonts/big-shoulders-display-latin-800-normal.woff2) format("woff2"); }
+:root {
+  --ink: #12203a; --ink-2: #2b3a57; --paper: #ffffff; --floor: #f2f3f5;
+  --ball: #ee6a24; --win: #1f8a5b; --loss: #c8402f;
+  --line: #dde1e7; --muted: #5c677a; --text: #12203a;
+  --accent: #12203a; --accent-soft: #eef1f6; --ok: #1f8a5b; --bad: #c8402f; --warn: #a15c07; --top: #12203a;
+  --num: "Big Shoulders Display", "Segoe UI", Arial, "Microsoft JhengHei", sans-serif;
+}
+body { background: var(--paper); font-size: 14.5px; }
+a { color: var(--ink); text-decoration: underline; text-decoration-color: #b9c1cd; text-underline-offset: 3px; }
+a:hover { text-decoration-color: var(--ball); }
+:focus-visible { outline: 2px solid var(--ball); outline-offset: 2px; }
+h1 { font-size: 26px; font-weight: 800; letter-spacing: -.01em; }
+h2 { font-size: 19px; font-weight: 800; margin: 0 0 14px; }
+
+/* 導覽列：目前頁面用橘色底線 */
+.topbar { background: var(--ink); }
+.topbar .wrap { max-width: 1240px; height: 54px; gap: 22px; }
+.topbar .brand { font-size: 16px; letter-spacing: .02em; text-decoration: none; }
+.topbar nav { gap: 2px; align-self: stretch; }
+.topbar nav a { color: #b8c2d3; border-radius: 0; padding: 0 9px; display: flex; align-items: center; border-bottom: 3px solid transparent; border-top: 3px solid transparent; text-decoration: none; }
+.topbar nav a:hover { background: transparent; color: #fff; }
+.topbar nav a.on { background: transparent; color: #fff; border-bottom-color: var(--ball); font-weight: 700; }
+.topbar button.ghost, .topbar .sandbox-btn, .topbar select.season-pick { border-radius: 4px; border-color: #3b4b6b; color: #d7deea; background: transparent; text-decoration: none; }
+.topbar select.season-pick option { color: var(--ink); }
+
+/* 版面：不包卡片，用粗線分段 */
+main { max-width: 1240px; padding: 20px 20px 80px; gap: 36px; }
+section, .card { background: transparent; border: 0; border-top: 3px solid var(--ink); border-radius: 0; padding: 14px 0 0; }
+#content { display: grid; gap: 36px; }
+section section, .card .card { border-top-width: 1px; border-top-color: var(--line); }
+.settings { background: var(--floor); border-top-color: var(--ball); padding: 16px; }
+.status { color: #8a93a3; margin-bottom: -24px; }
+.status.bad { margin-bottom: 0; }
+
+/* 按鈕、輸入 */
+button, .btn { border-radius: 4px; background: var(--ink); border-color: var(--ink); font-weight: 600; }
+button:hover:not(:disabled) { background: var(--ink-2); border-color: var(--ink-2); }
+button.ghost { color: var(--ink); background: transparent; border-color: #c3cad5; font-weight: 500; }
+button.ghost:hover:not(:disabled) { background: var(--floor); border-color: var(--ink); color: var(--ink); }
+a.btnlink { border-radius: 4px; border-color: #c3cad5; color: var(--ink); text-decoration: none; }
+a.btnlink:hover { background: var(--floor); border-color: var(--ink); }
+input, select { border-radius: 4px; border-color: #c9cfd8; }
+input:focus, select:focus { border-color: var(--ink); outline: none; box-shadow: 0 0 0 2px rgba(238, 106, 36, .35); }
+.tabs { gap: 0; border-bottom: 1px solid var(--line); }
+.tabs button { background: transparent; color: var(--muted); border: 0; border-bottom: 3px solid transparent; border-radius: 0; padding: 8px 14px; margin-bottom: -1px; }
+.tabs button:hover:not(:disabled) { background: transparent; color: var(--ink); border-color: transparent; border-bottom-color: #c3cad5; }
+.tabs button.on, .tabs button.on:hover:not(:disabled) { background: transparent; color: var(--ink); font-weight: 700; border-bottom-color: var(--ball); }
+
+/* 表格：深色粗底線的表頭、數字等寬 */
+.tablewrap { border: 0; border-radius: 0; }
+table { font-size: 13.5px; }
+th { background: var(--paper); color: var(--ink); font-size: 12px; font-weight: 700; border-bottom: 2px solid var(--ink); }
+th.sortable:hover { background: var(--floor); }
+th.asc, th.desc { box-shadow: inset 0 -3px 0 var(--ball); }
+th.asc::after, th.desc::after { color: var(--ball); }
+td { border-bottom-color: #e8ebef; }
+tbody tr:hover { background: #f6f7f9; }
+tbody tr.on { background: #fff3ea; }
+tfoot td { background: var(--floor); border-top: 2px solid var(--ink); }
+td a, .asset a { text-decoration: none; font-weight: 600; }
+td a:hover { text-decoration: underline; text-decoration-color: var(--ball); }
+
+/* 大數字：窄體 */
+.star .big, .leader .v, .leaders .ld .v, .chip .v, .tile .v, .scoreboard .score, .scoreboard .team .abbr, .team-head .badge-big, .verdict .big {
+  font-family: var(--num); font-weight: 800; letter-spacing: .01em;
+}
+
+/* 數據磚：拿掉外框，直線分隔 */
+.tiles, .leaders, .impact { gap: 0; }
+.tile, .leader, .leaders .ld { border: 0; border-left: 1px solid var(--line); border-radius: 0; padding: 4px 18px 6px; background: transparent; }
+.tile:hover { background: var(--floor); }
+.tile .v, .leader .v, .leaders .ld .v { font-size: 40px; line-height: 1.05; }
+.tile .k, .leader .k, .leaders .ld .k { font-size: 12.5px; }
+.chip { border: 0; border-left: 1px solid var(--line); border-radius: 0; padding: 2px 14px; text-align: left; }
+.chip .v { font-size: 28px; line-height: 1.1; }
+.facts b { font-size: 16px; }
+
+/* 今日之星：第一名放大 */
+.stars { gap: 0; }
+.star { border: 0; border-left: 1px solid var(--line); border-radius: 0; background: transparent; padding: 4px 20px 8px; }
+.star:first-child { border-left: 0; padding-left: 0; }
+.star .rank { font-size: 12.5px; }
+.star .name { font-size: 18px; }
+.star .name a { text-decoration: none; }
+.star .big { font-size: 30px; line-height: 1.05; margin: 8px 0 4px; }
+.star:first-child .big { color: var(--ball); }
+
+/* 比分卡＝計分板 */
+.games-grid { grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 8px; }
+.game-card { background: var(--ink); color: #fff; border: 0; border-radius: 6px; padding: 12px 14px 10px; text-decoration: none; }
+.game-card:hover { border: 0; background: var(--ink-2); text-decoration: none; }
+.game-card .line { align-items: baseline; }
+.game-card .line > span:last-child { font-family: var(--num); font-size: 26px; line-height: 1.15; font-weight: 800; }
+.game-card .win { color: #fff; }
+.game-card .lose { color: #8796b0; }
+.game-card .tags { color: #8796b0; }
+.game-card .muted { color: inherit; opacity: .7; }
+.game-card .badge { background: rgba(255, 255, 255, .12); color: #fff; }
+
+/* 單場計分板 */
+.scoreboard .score { font-size: 64px; line-height: 1; }
+.scoreboard .team .abbr { font-size: 40px; }
+
+/* 標籤 */
+.badge { border-radius: 3px; background: var(--floor); color: var(--ink); font-weight: 600; }
+
+/* 球隊頁、頭像 */
+.team-head .badge-big { border-radius: 6px; font-size: 24px; width: 64px; height: 64px; }
+.games-strip { gap: 2px; }
+.games-strip a { width: 12px; height: 26px; border-radius: 1px; }
+.games-strip .w { background: var(--win); } .games-strip .l { background: var(--loss); } .games-strip .u { background: #e3e6eb; }
+
+/* 沙盒提示保留黃色（要一眼看出不是真實資料） */
+.sandbox-bar { border-radius: 4px; }
+
+h1, .toolbar h1 { white-space: nowrap; min-width: max-content; }
+@media (max-width: 640px) {
+  /* 導覽列分兩行：上面工具、下面可左右滑的頁面 */
+  .topbar .wrap { flex-wrap: wrap; height: auto; row-gap: 0; padding-top: 8px; }
+  .topbar .tools { margin-left: auto; }
+  .topbar nav { order: 2; flex: 1 1 100%; height: 40px; margin: 4px -10px 0; padding: 0 4px; scrollbar-width: none; }
+  .topbar nav::-webkit-scrollbar { display: none; }
+  h1, .toolbar h1, .toolbar h1.grow { white-space: normal; min-width: 0; flex: 1 1 100%; }
+  main { padding: 14px 14px 64px; gap: 28px; }
+  #content { gap: 28px; }
+  .topbar .wrap { gap: 10px; padding: 0 10px; }
+  .tile .v, .leader .v, .leaders .ld .v { font-size: 30px; }
+  .star { border-left: 0; border-top: 1px solid var(--line); padding: 10px 0; }
+  .star:first-child { border-top: 0; }
+  .tile, .leader, .leaders .ld { padding: 4px 12px 6px; }
+  .scoreboard .score { font-size: 44px; }
+  .scoreboard .team .abbr { font-size: 28px; }
+}
+@media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; } }

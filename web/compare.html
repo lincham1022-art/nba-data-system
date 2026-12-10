@@ -4,6 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>球員比較 - NBA 資料整理系統</title>
+<link rel="preload" href="fonts/big-shoulders-display-latin-800-normal.woff2" as="font" type="font/woff2" crossorigin>
+<meta name="theme-color" content="#12203a">
 <link rel="stylesheet" href="css/app.css">
 </head>
 <body>
@@ -32,7 +34,7 @@ function storeFor(season) {
   if (stores.has(season)) return stores.get(season);
   if (!loading.has(season)) {
     const c = ui.config();
-    const st = new NBA.DataStore({ sheetId: c.sheetId, apiKey: c.apiKey, gasUrl: c.gasUrl, season, log: (m) => console.log(`[DataStore ${season}]`, m) });
+    const st = new NBA.DataStore({ sheetId: c.sheetId, apiKey: c.apiKey, gasUrl: c.gasUrl, season, metaTtl: 10 * 60e3, log: (m) => console.log(`[DataStore ${season}]`, m) });
     loading.set(season, st.load(TABLES, { optional: OPTIONAL }).then(() => { stores.set(season, st); render(mainStore); })
       .catch((e) => { console.error(e); ui.setStatus(`讀取 ${season} 失敗：${e.message}`, true); }));
   }

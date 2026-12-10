@@ -215,10 +215,23 @@
       this.fetch = fetchImpl || ((...a) => fetch(...a));
       this.requests = 0;
       this.bytes = 0;
+      this.maxParallel = 4; // 同時最多幾個請求（Apps Script 每人同時執行上限 30，留餘裕）
+      this._active = 0;
+      this._queue = [];
     }
 
-    /** 一次請求讀多個範圍 -> 每個範圍的 values 二維陣列 */
+    /** 一次請求讀多個範圍 -> 每個範圍的 values 二維陣列（超過同時上限就排隊） */
     async batchGet(ranges) {
+      if (this._active >= this.maxParallel) await new Promise((r) => this._queue.push(r));
+      this._active++;
+      try { return await this._batchGet(ranges); } finally {
+        this._active--;
+        const next = this._queue.shift();
+        if (next) next();
+      }
+    }
+
+    async _batchGet(ranges) {
       if (!(this.sheetId && this.apiKey) && this.gasUrl) return this._gasBatchGet(ranges);
       if (!this.sheetId || !this.apiKey) throw new Error('還沒設定 Apps Script 網址（或試算表 ID + API 金鑰）');
       const q = new URLSearchParams({ valueRenderOption: 'UNFORMATTED_VALUE', dateTimeRenderOption: 'FORMATTED_STRING', key: this.apiKey });
@@ -277,6 +290,11 @@
       this.log = o.log || (() => {});
       this.now = o.now || (() => Date.now());
       this.volatile = new Set(o.volatile || VOLATILE);
+      // metadata 快取（換頁不用每次都等 Apps Script）：metaTtl 內直接用；swr = 過期也先用，畫完再到背景檢查（ui.boot 會呼叫 revalidate）
+      this.metaTtl = Number(o.metaTtl) || 0;
+      this.swr = !!o.swr;
+      this.metaStale = false;
+      this._pre = {}; // load() 一次請求先抓好的整表（表名 -> values）
       this.meta = null;
       this.tables = {};
       this.sources = {}; // 表名 -> cache / network / stale-cache / missing
@@ -288,10 +306,37 @@
 
     /* ----- 讀取 ----- */
 
-    async loadMeta(force) {
+    /**
+     * @param force  不用快取，一定問網路
+     * @param bundle 順便一起讀的整表（例如沙盒表，每次都要重讀）-> 跟 metadata 合成一個請求，省一次來回
+     */
+    async loadMeta(force, bundle = []) {
       if (this.meta && !force) return this.meta;
+      if (!force && this.metaTtl) {
+        const hit = await this.cache.get('__meta').catch(() => null);
+        if (hit && Array.isArray(hit.rows)) {
+          const age = this.now() - Date.parse(hit.savedAt);
+          if (age < this.metaTtl || this.swr) {
+            this.meta = hit.rows;
+            this.metaStale = !(age < this.metaTtl);
+            this.log(`metadata 用快取（${Math.round(age / 1000)} 秒前）${this.metaStale ? '，畫完到背景檢查' : ''}`);
+            return this.meta;
+          }
+        }
+      }
+      let v, rest = [];
       try {
-        const [v] = await this.client.batchGet(['metadata']);
+        if (bundle.length) {
+          try {
+            [v, ...rest] = await this.client.batchGet(['metadata', ...bundle.map(quote)]);
+            bundle.forEach((n, i) => { this._pre[n] = rest[i]; });
+          } catch (e) {
+            if (!e.missingSheet) throw e;
+            [v] = await this.client.batchGet(['metadata']); // 其中有分頁不存在 -> 退回分開讀
+          }
+        } else {
+          [v] = await this.client.batchGet(['metadata']);
+        }
         const [header, ...rows] = v;
         this.meta = header ? toObjects(header, rows) : [];
       } catch (e) {
@@ -299,7 +344,23 @@
         this.log('沒有 metadata 分頁 -> 每張表整表讀');
         this.meta = [];
       }
+      this.metaStale = false;
+      if (this.metaTtl) await this.cache.put({ key: '__meta', rows: this.meta, savedAt: new Date(this.now()).toISOString() }).catch(() => {});
       return this.meta;
+    }
+
+    /**
+     * 背景檢查（swr）：重讀 metadata，版本變了的表重抓
+     * @returns 有更新的表名陣列（空 = 畫面不用重畫）
+     */
+    async revalidate() {
+      const names = Object.keys(this.tables).filter((n) => !this.volatile.has(n));
+      const before = {};
+      names.forEach((n) => { before[n] = this._plan(n).version; });
+      await this.loadMeta(true);
+      const changed = names.filter((n) => this._plan(n).version !== before[n]);
+      for (const n of changed) { delete this.tables[n]; await this.table(n, { optional: true }); }
+      return changed;
     }
 
     /** 決定一張表要讀哪幾段、快取 key、版本 */
@@ -315,7 +376,11 @@
 
     async _fetch(name, plan) {
       let header, values = [];
-      if (!plan.parts.length) {
+      if (!plan.parts.length && this._pre[name]) { // load() 已經跟 metadata 一起抓了
+        const v = this._pre[name];
+        delete this._pre[name];
+        [header, ...values] = v.length ? v : [[]];
+      } else if (!plan.parts.length) {
         this.onProgress({ table: name, done: 0, total: 1 });
         const [v] = await this.client.batchGet([quote(name)]);
         [header, ...values] = v.length ? v : [[]];
@@ -328,18 +393,16 @@
             ranges.push(`${quote(name)}!${s}:${Math.min(s + this.chunk - 1, end)}`);
           }
         }
-        for (let i = 0; i < ranges.length; i++) {
-          this.onProgress({ table: name, done: i, total: ranges.length });
-          if (i === 0) {
-            const [h, v] = await this.client.batchGet([`${quote(name)}!1:1`, ranges[0]]);
-            header = h[0] || [];
-            values = values.concat(v);
-          } else {
-            const [v] = await this.client.batchGet([ranges[i]]);
-            values = values.concat(v);
-          }
-        }
-        this.onProgress({ table: name, done: ranges.length, total: ranges.length });
+        // 各批同時送出（client 會限制同時請求數），回來後依原本順序接起來
+        let done = 0;
+        this.onProgress({ table: name, done, total: ranges.length });
+        const parts = await Promise.all(ranges.map(async (r, i) => {
+          const res = i === 0 ? await this.client.batchGet([`${quote(name)}!1:1`, r]) : await this.client.batchGet([r]);
+          this.onProgress({ table: name, done: ++done, total: ranges.length });
+          if (i === 0) { header = res[0][0] || []; return res[1]; }
+          return res[0];
+        }));
+        parts.forEach((v) => { values = values.concat(v); });
       }
       return toObjects(header || [], values);
     }
@@ -364,6 +427,8 @@
         const valid = plan.version
           ? hit.version === plan.version
           : !hit.version && this.now() - Date.parse(hit.savedAt) < NO_VERSION_TTL_MS;
+        // metadata 是舊快取（swr）-> 先用手上的表，revalidate 會再對一次版本
+        if (!valid && this.metaStale && hit.version) { const rows = this._scoped(plan, hit.rows); this._set(name, rows, hit.missing ? 'missing' : 'cache'); return rows; }
         if (valid) { const rows = this._scoped(plan, hit.rows); this._set(name, rows, hit.missing ? 'missing' : 'cache'); return rows; }
         this.log(`${name} 快取版本 ${hit.version || '（無）'} ≠ ${plan.version || '（無）'} -> 重抓`);
       }
@@ -396,17 +461,19 @@
     }
 
     /** 依序讀多張表 */
+    /** 讀多張表：沙盒表跟 metadata 合成一個請求，其他表同時讀 */
     async load(names, { optional = [], fresh = false } = {}) {
       if (fresh) this.meta = null;
-      await this.loadMeta();
-      for (const n of names) await this.table(n, { fresh });
-      for (const n of optional) await this.table(n, { fresh, optional: true });
+      const all = names.concat(optional);
+      const bundle = all.filter((n) => this.volatile.has(n) && !this.tables[n]);
+      await this.loadMeta(fresh, bundle);
+      await Promise.all(names.map((n) => this.table(n, { fresh })).concat(optional.map((n) => this.table(n, { fresh, optional: true }))));
       return this;
     }
 
     /** 重讀指定的表（模擬交易寫入後用）；分頁不存在就當空表 */
     async reload(names) {
-      for (const n of names) await this.table(n, { fresh: true, optional: true });
+      await Promise.all(names.map((n) => this.table(n, { fresh: true, optional: true })));
     }
 
     async clearCache() { await this.cache.clear(); this.tables = {}; this._idx = {}; this.meta = null; }

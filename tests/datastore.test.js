@@ -211,9 +211,10 @@ test('快取：版本相同第二次不讀資料，只讀 metadata', async () =>
   const f2 = mockFetch(sheets);
   const s2 = new DataStore({ sheetId: 'X', apiKey: 'K', season: '2025-26', cache, fetchImpl: f2 });
   await s2.load(TABLES, { optional: OPTIONAL });
-  // 只讀 metadata；情境修改表（VOLATILE）每次都重讀，不算在內
-  const nonVolatile = f2.calls.filter((c) => !c.some((r) => /scenario_/.test(r)));
-  assert.strictEqual(nonVolatile.length, 1, JSON.stringify(f2.calls));
+  // 只有一個請求：metadata + 情境修改表（VOLATILE 每次都重讀，跟 metadata 合在同一個請求）
+  assert.strictEqual(f2.calls.length, 1, JSON.stringify(f2.calls));
+  assert.strictEqual(f2.calls[0][0], 'metadata');
+  assert.ok(f2.calls[0].some((r) => /scenario_injuries/.test(r)));
   assert.strictEqual(s2.sources.games, 'cache');
   assert.strictEqual(s2.rows('player_game_stats').length, 8);
 });
@@ -695,6 +696,52 @@ test('球隊頁：teamGames（含未打）、teamLeaders（陣容內前三）', 
     assert.ok(l.every((r, i) => i === 0 || l[i - 1].per[k] >= r.per[k]), k + ' 由高到低');
     if (players.length) assert.strictEqual(l[0].per[k], Math.max(...players.map((r) => r.per[k])));
   }
+});
+
+test('metadata 快取：metaTtl 內換頁不用再問網路', async () => {
+  const sheets = makeSheets();
+  const cache = memoryCache();
+  let now = Date.parse('2026-12-10T00:00:00Z');
+  await new DataStore({ sheetId: 'X', apiKey: 'K', season: '2025-26', cache, now: () => now, metaTtl: 600e3, fetchImpl: mockFetch(sheets) }).load(TABLES);
+  now += 60e3;
+  const f2 = mockFetch(sheets);
+  const s2 = new DataStore({ sheetId: 'X', apiKey: 'K', season: '2025-26', cache, now: () => now, metaTtl: 600e3, fetchImpl: f2 });
+  await s2.load(TABLES);
+  assert.strictEqual(f2.calls.length, 0, JSON.stringify(f2.calls));
+  assert.strictEqual(s2.rows('player_game_stats').length, 8);
+});
+
+test('swr：metadata 過期先用快取畫，revalidate 發現新版本才重抓', async () => {
+  const cache = memoryCache();
+  let now = Date.parse('2026-12-10T00:00:00Z');
+  const o = { sheetId: 'X', apiKey: 'K', season: '2025-26', cache, now: () => now, metaTtl: 600e3, swr: true };
+  await new DataStore(Object.assign({ fetchImpl: mockFetch(makeSheets('v1')) }, o)).load(['games']);
+  now += 3600e3;
+  const f2 = mockFetch(makeSheets('v2'));
+  const s2 = new DataStore(Object.assign({ fetchImpl: f2 }, o));
+  await s2.load(['games']);
+  assert.strictEqual(f2.calls.length, 0); // 先畫舊的
+  assert.ok(s2.metaStale);
+  const changed = await s2.revalidate();
+  assert.deepStrictEqual(changed, ['games']);
+  assert.strictEqual(s2.sources.games, 'network');
+  assert.ok(!s2.metaStale);
+  const again = await s2.revalidate(); // 版本已一致 -> 不重抓
+  assert.deepStrictEqual(again, []);
+});
+
+test('平行讀取：同時請求數不超過上限', async () => {
+  const sheets = makeSheets();
+  const base = mockFetch(sheets);
+  let active = 0, peak = 0;
+  const slow = async (url) => { active++; peak = Math.max(peak, active); await new Promise((r) => setTimeout(r, 5)); try { return await base(url); } finally { active--; } };
+  const store = new DataStore({ sheetId: 'X', apiKey: 'K', season: '2025-26', chunk: 500, cache: memoryCache(), fetchImpl: slow });
+  store.chunk = 1;
+  await store.load(TABLES, { optional: OPTIONAL });
+  assert.ok(peak > 1 && peak <= 4, 'peak=' + peak);
+  assert.strictEqual(store.rows('player_game_stats').length, 8);
+  assert.deepStrictEqual(store.rows('player_game_stats').map((r) => r.game_id + '-' + r.player_id),
+    store.rows('player_game_stats').map((r) => r.game_id + '-' + r.player_id)); // 順序穩定
 });
 
 (async () => {

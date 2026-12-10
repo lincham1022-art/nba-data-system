@@ -249,6 +249,7 @@
     let booted = false; // 第一次讀完之後，換頁內的重新讀取（例如模擬交易寫入後）不要再蓋掉狀態列
     const store = new NBA.DataStore({
       sheetId: c.sheetId, apiKey: c.apiKey, gasUrl: c.gasUrl, season: c.season,
+      metaTtl: 10 * 60e3, swr: true, // 10 分鐘內換頁直接用快取；更久的先畫舊的，再到背景檢查有沒有新資料
       onProgress: (p) => !booted && setStatus(`讀取 ${names[p.table] || p.table}… ${p.total > 1 ? `${p.done}/${p.total} 批` : ''}`),
       log: (m) => console.log('[DataStore]', m),
     });
@@ -270,6 +271,13 @@
       try { o.render(store); } catch (e) { console.error(e); setStatus('畫面產生失敗：' + e.message, true); }
     };
     rerender();
+    if (store.metaStale) {
+      store.revalidate().then((changed) => {
+        if (!changed.length) return;
+        setStatus(`${c.season}｜已更新到最新資料（${changed.length} 張表）`);
+        rerender();
+      }).catch((e) => console.warn('[DataStore] 背景檢查失敗', e));
+    }
   }
 
   /*
