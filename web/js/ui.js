@@ -257,13 +257,24 @@
     const useSb = o.sandbox !== false && sandboxId() > 0;
     const optional = (o.optional || []).concat(useSb ? SANDBOX_TABLES.filter((t) => !(o.tables || []).includes(t) && !(o.optional || []).includes(t)) : []);
     let booted = false; // 第一次讀完之後，換頁內的重新讀取（例如模擬交易寫入後）不要再蓋掉狀態列
+    // 進度：還在等哪幾張表（同時讀很多張，只顯示最後一張會看起來像卡住）
+    const pending = new Set((o.tables || []).concat(optional));
+    const totalTables = pending.size;
+    const batches = {};
+    const showProgress = () => {
+      if (booted) return;
+      const wait = [...pending].map((t) => `${names[t] || t}${batches[t] ? `（${batches[t]}）` : ''}`);
+      setStatus(`讀取資料… ${totalTables - pending.size}/${totalTables} 張${wait.length ? `，等待：${wait.slice(0, 4).join('、')}${wait.length > 4 ? ` 等 ${wait.length} 張` : ''}` : ''}`);
+    };
     const store = new NBA.DataStore({
       sheetId: c.sheetId, apiKey: c.apiKey, gasUrl: c.gasUrl, season: c.season,
       metaTtl: 10 * 60e3, swr: true, // 10 分鐘內換頁直接用快取；更久的先畫舊的，再到背景檢查有沒有新資料
-      onProgress: (p) => !booted && setStatus(`讀取 ${names[p.table] || p.table}… ${p.total > 1 ? `${p.done}/${p.total} 批` : ''}`),
+      onProgress: (p) => { if (p.total > 1) batches[p.table] = `${p.done}/${p.total} 批`; showProgress(); },
+      onTable: (name) => { pending.delete(name); showProgress(); },
       log: (m) => console.log('[DataStore]', m),
     });
     const t0 = performance.now();
+    showProgress();
     try {
       await store.load(o.tables, { optional, fresh });
     } catch (e) {

@@ -215,6 +215,7 @@
       this.fetch = fetchImpl || ((...a) => fetch(...a));
       this.requests = 0;
       this.bytes = 0;
+      this.timeoutMs = 45000; // 單一請求逾時（中止後重試一次）
       this.maxParallel = 4; // 同時最多幾個請求（Apps Script 每人同時執行上限 30，留餘裕）
       this._active = 0;
       this._queue = [];
@@ -246,15 +247,30 @@
     }
 
     /** 經 Apps Script 代讀：POST text/plain（簡單請求，不會有 CORS 預檢），回傳格式同 Sheets API */
-    async _gasBatchGet(ranges) {
-      let res;
+    /** 一次 POST；超過 timeoutMs 沒回應就中止（Apps Script 偶爾會卡住不回） */
+    async _gasPost(ranges) {
+      const ac = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timer = ac ? setTimeout(() => ac.abort(), this.timeoutMs) : null;
       try {
-        res = await this.fetch(this.gasUrl, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-          body: JSON.stringify({ action: 'batchGet', ranges }), redirect: 'follow' });
-      } catch (e) {
-        throw new Error('連不到 Apps Script（網址是否正確？部署的存取權要選「所有人」）：' + e.message);
+        const res = await this.fetch(this.gasUrl, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({ action: 'batchGet', ranges }), redirect: 'follow', signal: ac ? ac.signal : undefined });
+        return { res, text: await res.text() };
+      } finally { if (timer) clearTimeout(timer); }
+    }
+
+    async _gasBatchGet(ranges) {
+      let res, text;
+      for (let attempt = 1; ; attempt++) {
+        try {
+          ({ res, text } = await this._gasPost(ranges));
+          break;
+        } catch (e) {
+          const timeout = e && e.name === 'AbortError';
+          if (attempt < 2) { console.warn('[DataStore] Apps Script ' + (timeout ? '逾時' : '連線失敗') + '，重試一次', ranges, e); continue; }
+          throw new Error(timeout ? `Apps Script ${Math.round(this.timeoutMs / 1000)} 秒沒有回應（試過 2 次），請按「重新抓資料」`
+            : '連不到 Apps Script（網址是否正確？部署的存取權要選「所有人」）：' + e.message);
+        }
       }
-      const text = await res.text();
       this.requests++;
       this.bytes += text.length;
       let d;
@@ -262,7 +278,7 @@
         throw new Error('Apps Script 回傳的不是 JSON（可能要重新部署新版本）：' + text.slice(0, 120));
       }
       if (!d.ok) {
-        if (d.error === 'NO_SHEET') throw new SheetsError(400, 'Unable to parse range: ' + ranges.join(', '), ranges);
+        if (d.error === 'NO_SHEET') throw new SheetsError(400, /parse range/i.test(d.message || '') ? d.message : 'Unable to parse range: ' + ranges.join(', '), ranges);
         if (d.error === 'UNKNOWN_ACTION') throw new Error('Apps Script 還是舊版（沒有 batchGet）：部署 > 管理部署作業 > 編輯 > 新版本');
         throw new Error(`Apps Script 讀取失敗（${d.error}）：${d.message || ''}`);
       }
@@ -287,6 +303,7 @@
       this.client = new SheetsClient(o);
       this.cache = o.cache || (typeof indexedDB !== 'undefined' ? idbCache() : memoryCache());
       this.onProgress = o.onProgress || (() => {});
+      this.onTable = o.onTable || null; // 每讀完一張表（含快取）呼叫一次，畫面顯示進度用
       this.log = o.log || (() => {});
       this.now = o.now || (() => Date.now());
       this.volatile = new Set(o.volatile || VOLATILE);
@@ -327,12 +344,22 @@
       let v, rest = [];
       try {
         if (bundle.length) {
-          try {
-            [v, ...rest] = await this.client.batchGet(['metadata', ...bundle.map(quote)]);
-            bundle.forEach((n, i) => { this._pre[n] = rest[i]; });
-          } catch (e) {
-            if (!e.missingSheet) throw e;
-            [v] = await this.client.batchGet(['metadata']); // 其中有分頁不存在 -> 退回分開讀
+          // 有分頁不存在時整批會失敗 -> 從錯誤訊息找出是哪一張，記成不存在、拿掉再送（最多 4 次，找不到名字就退回分開讀）
+          let list = bundle.slice();
+          for (let tries = 0; ; tries++) {
+            try {
+              [v, ...rest] = await this.client.batchGet(['metadata', ...list.map(quote)]);
+              list.forEach((n, i) => { this._pre[n] = rest[i]; });
+              break;
+            } catch (e) {
+              if (!e.missingSheet) throw e;
+              const m = /parse range:?\s*'?((?:[^'!,\s]|'')+)'?/i.exec(e.body || '');
+              const miss = m && m[1].replace(/''/g, "'");
+              if (miss === 'metadata' || !list.includes(miss) || tries >= 4) { list = []; [v] = await this.client.batchGet(['metadata']); break; }
+              this._pre[miss] = null; // null = 確定沒有這張分頁
+              list = list.filter((n) => n !== miss);
+              if (!list.length) { [v] = await this.client.batchGet(['metadata']); break; }
+            }
           }
         } else {
           [v] = await this.client.batchGet(['metadata']);
@@ -376,6 +403,10 @@
 
     async _fetch(name, plan) {
       let header, values = [];
+      if (!plan.parts.length && this._pre[name] === null) {
+        delete this._pre[name];
+        throw new SheetsError(400, 'Unable to parse range: ' + quote(name), [quote(name)]);
+      }
       if (!plan.parts.length && this._pre[name]) { // load() 已經跟 metadata 一起抓了
         const v = this._pre[name];
         delete this._pre[name];
@@ -480,6 +511,7 @@
 
     _set(name, rows, source) {
       this.tables[name] = rows; this.sources[name] = source; this._idx = {};
+      if (this.onTable) this.onTable(name, source);
       if (OVERLAY.includes(name)) delete this._base[name]; // 重讀了真實資料 -> 之後以新的為準
       if (this.sid && (OVERLAY.includes(name) || EDIT_SHEETS.includes(name) || name === 'scenario_rosters')) this.useScenario(this.sid);
     }

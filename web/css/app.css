@@ -301,10 +301,10 @@ h2 { font-size: 19px; font-weight: 800; margin: 0 0 14px; }
 
 /* 導覽列：目前頁面用橘色底線 */
 .topbar { background: var(--ink); }
-.topbar .wrap { max-width: 1240px; height: 54px; gap: 22px; }
+.topbar .wrap { max-width: 1600px; height: 54px; gap: 18px; }
+@media (max-width: 1440px) and (min-width: 641px) { .topbar .brand { display: none; } }
 .topbar .brand { font-size: 16px; letter-spacing: .02em; text-decoration: none; }
-.topbar nav { gap: 2px; align-self: stretch; scrollbar-width: none; }
-.topbar nav::-webkit-scrollbar { display: none; }
+.topbar nav { gap: 2px; align-self: stretch; scrollbar-width: thin; scrollbar-color: #3b4b6b transparent; }
 .topbar nav a { color: #b8c2d3; border-radius: 0; padding: 0 9px; display: flex; align-items: center; border-bottom: 3px solid transparent; border-top: 3px solid transparent; text-decoration: none; }
 .topbar nav a:hover { background: transparent; color: #fff; }
 .topbar nav a.on { background: transparent; color: #fff; border-bottom-color: var(--ball); font-weight: 700; }

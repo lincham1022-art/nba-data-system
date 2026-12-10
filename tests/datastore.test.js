@@ -744,6 +744,40 @@ test('平行讀取：同時請求數不超過上限', async () => {
     store.rows('player_game_stats').map((r) => r.game_id + '-' + r.player_id)); // 順序穩定
 });
 
+test('合併請求：有分頁不存在 -> 找出是哪張、拿掉再送，其他沙盒表仍在同一個請求', async () => {
+  const sheets = makeSheets();
+  delete sheets.scenario_discipline;
+  const f = mockFetch(sheets);
+  const store = new DataStore({ sheetId: 'X', apiKey: 'K', season: '2025-26', cache: memoryCache(), fetchImpl: f });
+  await store.load(['teams'], { optional: ['scenario_injuries', 'scenario_discipline'] });
+  assert.strictEqual(store.sources.scenario_discipline, 'missing');
+  assert.strictEqual(store.sources.scenario_injuries, 'network');
+  assert.strictEqual(f.calls.filter((c) => c.some((r) => /scenario_injuries/.test(r))).length, 2, JSON.stringify(f.calls)); // 第一次失敗、第二次成功，之後不用再單獨讀
+});
+
+test('Apps Script 逾時：中止後重試一次，第二次成功就正常', async () => {
+  const sheets = makeSheets();
+  const base = mockGas(sheets);
+  let n = 0;
+  const flaky = (url, opt) => (n++ === 0 ? new Promise((_, rej) => opt.signal.addEventListener('abort', () => { const e = new Error('aborted'); e.name = 'AbortError'; rej(e); })) : base(url, opt));
+  const store = new DataStore({ gasUrl: 'https://script.google.com/macros/s/TEST/exec', season: '2025-26', cache: memoryCache(), fetchImpl: flaky });
+  store.client.timeoutMs = 20;
+  const warn = console.warn; console.warn = () => {};
+  try { await store.load(['teams']); } finally { console.warn = warn; }
+  assert.strictEqual(store.teams().length, 3);
+});
+
+test('Apps Script 回報缺分頁：從訊息找出是哪張，其他沙盒表照樣合併讀', async () => {
+  const sheets = makeSheets();
+  delete sheets.scenario_discipline;
+  const f = mockGas(sheets);
+  const store = new DataStore({ gasUrl: 'https://script.google.com/macros/s/TEST/exec', season: '2025-26', cache: memoryCache(), fetchImpl: f });
+  await store.load(['teams'], { optional: ['scenario_injuries', 'scenario_discipline'] });
+  assert.strictEqual(store.sources.scenario_discipline, 'missing');
+  assert.strictEqual(store.sources.scenario_injuries, 'network');
+  assert.ok(f.calls.length <= 3, JSON.stringify(f.calls));
+});
+
 (async () => {
   let pass = 0, fail = 0;
   for (const [name, fn] of tests) {
