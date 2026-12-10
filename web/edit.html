@@ -1,0 +1,405 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>沙盒：球員修改 - NBA 資料整理系統</title>
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<main>
+  <div id="status" class="status">讀取中…</div>
+  <div id="content" style="display:grid;gap:16px"></div>
+</main>
+<script src="js/datastore.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/trade.js"></script>
+<script>
+/*
+ * F5 球員修改沙盒（2K 式）
+ *   情境 = 沙盒；改的東西寫進 scenario_players / scenario_contracts / scenario_ratings / scenario_rosters，真實表不動
+ *   這頁選的沙盒會套用到全站（球隊、MVP、球員、比較、每日最佳…），頁首「沙盒中」可以隨時回到真實資料
+ */
+const { ui } = NBA;
+const T = NBA.trade;
+const { esc, fmt } = ui;
+
+const POS = ['G', 'F', 'C', 'G-F', 'F-G', 'F-C', 'C-F'];
+const BIO = [
+  ['first_name', '名', 'text'], ['last_name', '姓', 'text'], ['position', '位置', 'pos'], ['height_cm', '身高（cm）', 'number'],
+  ['weight_kg', '體重（kg）', 'number'], ['birth_date', '生日', 'date'], ['draft_year', '選秀年', 'number'], ['country', '國籍', 'text'],
+];
+// 能力數據：key、標題、種類（per 場均、pct 百分比、adv 進階、gp 出賽）
+const RATE = [
+  ['gp', '出賽', 'gp'], ['minutes', '上場分鐘', 'per'], ['pts', '得分', 'per'], ['reb', '籃板', 'per'], ['ast', '助攻', 'per'],
+  ['stl', '抄截', 'per'], ['blk', '阻攻', 'per'], ['tov', '失誤', 'per'], ['fg3m', '三分命中', 'per'],
+  ['fg_pct', '投籃 %', 'pct'], ['fg3_pct', '三分 %', 'pct'], ['ft_pct', '罰球 %', 'pct'], ['ts_pct', 'TS %', 'pct'],
+  ['per', 'PER', 'adv'], ['ws', 'WS', 'adv'], ['bpm', 'BPM', 'adv'], ['vorp', 'VORP', 'adv'],
+];
+const ADV_NAME = { per: 'PER', ws: 'WS', bpm: 'BPM', vorp: 'VORP' };
+const M = (v) => (v === null || v === undefined || v === '' ? '-' : `$${(Number(v) / 1e6).toFixed(1)}M`);
+const blank = (v) => v === '' || v === null || v === undefined;
+
+let notice = null, busy = false, armed = '';
+
+/** 暫時切回真實資料算東西（比較「原本 vs 沙盒」） */
+function withReal(store, fn) {
+  const sid = store.sid;
+  store.useScenario(0);
+  try { return fn(); } finally { store.useScenario(sid); }
+}
+function rateReal(season, adv, k, kind) {
+  if (kind === 'gp') return season.gp || null;
+  if (kind === 'per') return season.per[k];
+  if (kind === 'pct') return season[k];
+  const m = adv.find((x) => x.name === ADV_NAME[k]);
+  return m ? m.value : null;
+}
+const show = (v, kind) => (blank(v) || Number.isNaN(v) ? '' : kind === 'pct' ? (v * 100).toFixed(1) : kind === 'gp' ? String(Math.round(v)) : Number(v).toFixed(1));
+
+function render(store) {
+  const el = document.getElementById('content');
+  const cfg = ui.config();
+  const scenarios = T.scenarios(store).filter((s) => ui.seasonOfDate(s.base_date) === store.season);
+  const sid = scenarios.some((s) => s.scenario_id === ui.sandboxId()) ? ui.sandboxId() : 0;
+  const sc = scenarios.find((s) => s.scenario_id === sid) || null;
+  store.useScenario(sid);
+  ui.sandboxBar(sc ? { sc } : null, 'edit');
+  const canEdit = !!sid && !!cfg.gasUrl && !busy;
+  const dis = canEdit ? '' : ` disabled title="${esc(!cfg.gasUrl ? '要先在「設定」填 Apps Script 網址' : '處理中')}"`;
+
+  const isNew = ui.param('new') === '1';
+  const pid = Number(ui.param('player')) || 0;
+  const p = pid ? store.playersById.get(pid) : null;
+
+  el.innerHTML = `
+    <section>
+      <div class="toolbar"><h1 class="grow" style="margin:0">沙盒：球員修改</h1></div>
+      <p class="muted" style="margin:6px 0 12px">像 2K 一樣改球員：基本資料、所屬球隊、合約薪資、能力數據都能改，也可以自創球員。
+        改的東西只存在沙盒（情境）裡，真實資料不動；選了沙盒之後，全站的球隊頁、MVP、球員、比較都會顯示修改後的樣子。</p>
+      ${notice ? `<div class="notice ${notice.cls}" style="margin-bottom:10px">${esc(notice.text)}</div>` : ''}
+      ${!cfg.gasUrl ? '<div class="notice bad" style="margin-bottom:10px">還沒設定 Apps Script 網址，只能看不能改（右上角「設定」）。</div>' : ''}
+      <div class="toolbar">
+        <label>沙盒<select id="f-sid"><option value="0">— 不用沙盒（真實資料）—</option>${scenarios.map((s) =>
+          `<option value="${s.scenario_id}">#${s.scenario_id} ${esc(s.name)}（${esc(fmt.date(s.base_date))}）</option>`).join('')}</select></label>
+        <label class="grow">新沙盒名稱<input id="f-new-name" placeholder="例：我的 2K 聯盟"></label>
+        <button id="b-create"${cfg.gasUrl && !busy ? '' : ' disabled'}>建立新沙盒</button>
+      </div>
+      <div class="note">新沙盒的陣容 = ${esc(fmt.date(baseDate(store)))} 的真實陣容（例行賽最後一天或今天）；模擬交易頁、狀態看板用的也是同一份情境。</div>
+    </section>
+    ${sid ? playerPicker(store, pid, isNew, dis) : ''}
+    ${sid && isNew ? newPlayerForm(dis) : ''}
+    ${sid && p ? playerPanel(store, sc, p, dis) : ''}
+    ${sid && pid && !p ? '<section class="empty">這個沙盒裡沒有這位球員（可能是別的沙盒自創的）</section>' : ''}
+    ${sid ? editLog(store, sc) : ''}`;
+
+  /* ----- 事件 ----- */
+  const $ = (id) => document.getElementById(id);
+  $('f-sid').value = String(sid);
+  $('f-sid').onchange = (e) => { ui.setSandbox(Number(e.target.value)); notice = null; location.reload(); };
+  $('b-create').onclick = async () => {
+    const name = $('f-new-name').value.trim() || `沙盒 ${new Date().toLocaleDateString('zh-TW')}`;
+    await write(store, { action: 'createScenario', name, base_date: baseDate(store) }, (d) => `建立沙盒 #${d.scenario_id}（${d.players} 位球員）`, ['scenarios', 'scenario_rosters'],
+      (d) => { ui.setSandbox(d.scenario_id); location.reload(); });
+  };
+  const pick = $('f-player');
+  if (pick) {
+    pick.onchange = () => { const m = pick.value.match(/#(-?\d+)\s*$/); if (m) { notice = null; ui.go({ player: m[1], new: '' }); } };
+    $('b-new').onclick = () => { notice = null; ui.go({ new: '1', player: '' }); };
+    el.querySelectorAll('[data-go]').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); notice = null; ui.go({ player: a.dataset.go, new: '' }); }));
+  }
+  el.querySelectorAll('[data-act]').forEach((b) => b.addEventListener('click', () => act(store, sc, b.dataset.act, b)));
+  el.querySelectorAll('[data-scale]').forEach((b) => b.addEventListener('click', () => {
+    const f = Number(b.dataset.scale);
+    el.querySelectorAll('#rate-form input[data-kind=per]').forEach((i) => {
+      if (i.value === '' && i.placeholder === '') return;
+      const v = Number(i.value !== '' ? i.value : i.placeholder);
+      if (!Number.isNaN(v)) i.value = (v * f).toFixed(1);
+    });
+  }));
+}
+
+/** 新沙盒的基準日：這季例行賽最後一場（進行中的球季 = 最近一場）；季後賽時被淘汰的隊陣容才完整 */
+function baseDate(store) {
+  const reg = store.rows('games').filter((g) => g.game_type === 'Regular' && g.home_score !== '').map((g) => g.game_date).sort();
+  return reg.length ? reg[reg.length - 1] : store.latestDate();
+}
+
+/* ----- 區塊：選球員 ----- */
+function playerPicker(store, pid, isNew, dis) {
+  const changed = changedPlayers(store);
+  const created = [...store.playersById.values()].filter((x) => x.player_id < 0);
+  return `<section>
+    <div class="toolbar">
+      <label class="grow">球員<input id="f-player" list="dl-players" placeholder="輸入名字（自創球員也在這裡）" value="${pid && store.playersById.get(pid) ? esc(store.player(pid).name) + ' #' + pid : ''}"></label>
+      <button id="b-new" class="ghost"${dis}>＋ 自創球員</button>
+    </div>
+    <datalist id="dl-players">${[...store.playersById.values()].map((x) => {
+      const t = store.currentTeam(x.player_id);
+      return `<option value="${esc(x.name)} #${x.player_id}">${t ? esc(t.abbr) : '自由球員'}</option>`;
+    }).join('')}</datalist>
+    ${changed.length || created.length ? `<div class="chips" style="margin-top:10px"><span class="muted">這個沙盒改過的球員：</span>${[...new Set(created.map((x) => x.player_id).concat(changed))].map((id) =>
+      `<a href="#" data-go="${id}" class="btnlink">${esc(store.player(id).name)}${id < 0 ? '（自創）' : ''}</a>`).join(' ')}</div>` : ''}
+  </section>`;
+}
+
+/** 有改過基本資料、合約、能力數據或換過隊的真實球員 */
+function changedPlayers(store) {
+  const ids = new Set();
+  for (const e of store.edits.players) if (e.op === 'update') ids.add(Number(e.base_player_id));
+  for (const e of store.edits.ratings) if (Number(e.player_id) > 0) ids.add(Number(e.player_id));
+  for (const e of store.edits.contracts) if (Number(e.player_id) > 0) ids.add(Number(e.player_id));
+  for (const m of rosterMoves(store)) if (m.pid > 0) ids.add(m.pid);
+  return [...ids];
+}
+
+/** 情境陣容 vs 真實陣容（沙盒基準日）：換隊、釋出、加入 */
+function rosterMoves(store) {
+  if (!store.scenRoster) return [];
+  const sc = T.scenarios(store).find((s) => s.scenario_id === store.sid);
+  const base = sc ? String(sc.base_date).slice(0, 10) : store.latestDate();
+  const ids = [...store.scenRoster.keys()]; // useScenario(0) 會清掉 scenRoster，先記下來
+  const real = withReal(store, () => { const m = new Map(); for (const pid of ids) { const t = pid > 0 ? store.currentTeam(pid, base) : null; m.set(pid, t ? t.id : null); } return m; });
+  const out = [];
+  for (const [pid, t] of store.scenRoster) if ((real.get(pid) || null) !== (t || null)) out.push({ pid, from: real.get(pid) || null, to: t || null });
+  return out;
+}
+
+/* ----- 區塊：自創球員 ----- */
+function newPlayerForm(dis) {
+  return `<section><h2>自創球員</h2>
+    <div class="fields" id="bio-form">${BIO.map(([k, l, t]) => field(k, l, t, '', '')).join('')}</div>
+    <div class="toolbar" style="margin-top:10px"><button data-act="create-player"${dis}>建立球員</button>
+      <span class="muted">建立後再設定球隊、合約、能力數據</span></div></section>`;
+}
+
+function field(k, label, type, value, real, kind) {
+  const changed = !blank(real) && String(value) !== String(real) && !blank(value);
+  const input = type === 'pos'
+    ? `<select data-k="${k}"><option value="">-</option>${POS.map((x) => `<option${x === value ? ' selected' : ''}>${x}</option>`).join('')}</select>`
+    : `<input data-k="${k}" type="${type === 'number' ? 'number' : type}" step="any" value="${esc(value)}"${kind ? ` data-kind="${kind}"` : ''}>`;
+  return `<label class="${changed ? 'edited' : ''}">${esc(label)}${input}${changed ? `<span class="was">原本 ${esc(real)}</span>` : ''}</label>`;
+}
+
+/* ----- 區塊：球員面板 ----- */
+function playerPanel(store, sc, p, dis) {
+  const pid = p.player_id, created = pid < 0;
+  const base = String(sc.base_date).slice(0, 10);
+  const team = store.currentTeam(pid);
+  const season = store.playerSeason(pid), adv = store.playerAdvanced(pid);
+  const real = created ? null : withReal(store, () => ({
+    p: store.player(pid), season: store.playerSeason(pid), adv: store.playerAdvanced(pid), team: store.currentTeam(pid, base),
+    contract: store.playerContract(pid), mvp: store.mvpRace().rows.find((r) => r.player_id === pid) || null,
+  }));
+  if (real) real.pay = withReal(store, () => (real.team ? store.rosterBoard(real.team.id, base).payroll : null));
+  const pe = store.edits.players.find((e) => (created ? -Number(e.edit_id) === pid : Number(e.base_player_id) === pid));
+  const re = store.edits.ratings.find((e) => Number(e.player_id) === pid);
+  const crow = store.rows('contracts').find((r) => Number(r.player_id) === pid && (!r.season_id || r.season_id === store.season));
+  const ce = crow && crow._edit ? crow._edit : null;
+  const moved = real && (real.team ? real.team.id : null) !== (team ? team.id : null);
+  const mvp = store.mvpRace().rows.find((r) => r.player_id === pid) || null;
+  const R = T.rules(store);
+  const pay = team ? store.rosterBoard(team.id, base).payroll : null;
+  const tierOf = (v) => (v === null ? '' : T.TIER_LABEL[T.payrollTier(R, v)] || '');
+  const tags = [created && ['自創球員', 'ok'], pe && !created && ['改過基本資料', 'po'], moved && ['換過隊', 'po'], ce && ['改過合約', 'po'], re && ['改過能力', 'po']].filter(Boolean);
+
+  const rateVal = (k, kind) => (re && !blank(re[k]) ? show(Number(re[k]), kind) : '');
+  const ratePh = (k, kind) => (real ? show(rateReal(real.season, real.adv, k, kind), kind) : kind === 'gp' ? '70' : '');
+
+  return `<section>
+    <div class="team-head">
+      ${ui.avatar(p.name, team, 56)}
+      <div class="grow"><h2 style="margin:0">${esc(p.name)} ${tags.map(([t, c]) => `<span class="badge ${c}">${t}</span>`).join(' ')}</h2>
+        <div class="muted">${team ? `${esc(team.city)} ${esc(team.name)}` : '自由球員'}・${esc(p.position || '-')}・${p.height_cm ? `${p.height_cm} cm` : '-'}・${ui.age(p.birth_date, base) ?? '-'} 歲
+          ${created ? '' : `・<a href="player.html?id=${pid}">球員頁 →</a>`} <a href="compare.html?p=${pid}:${esc(store.season)}">比較頁 →</a></div></div>
+      ${created ? `<button data-act="delete-player" class="${armed === 'delete-player' ? 'danger sm armed' : 'danger sm'}"${dis}>${armed === 'delete-player' ? '再按一次刪除' : '刪除這位自創球員'}</button>` : ''}
+    </div>
+  </section>
+
+  <section><h2>影響 <span class="muted">真實 → 沙盒</span></h2>
+    <div class="impact">
+      ${tile('MVP 排名', real && real.mvp && real.mvp.rank ? `#${real.mvp.rank}` : '-', mvp && mvp.rank ? `#${mvp.rank}` : '-', real && real.mvp && mvp && real.mvp.rank && mvp.rank ? real.mvp.rank - mvp.rank : null,
+        mvp && !mvp.inPool ? '沒進候選母體（出賽不足或沒有 BPM）' : '分數 = BPM、球隊勝率、得分的 z 分數')}
+      ${tile('場均得分', real ? fmt.n1(real.season.per.pts) : '-', fmt.n1(season.per.pts), real && season.per.pts !== null && real.season.per.pts !== null ? season.per.pts - real.season.per.pts : null)}
+      ${tile('BPM', real ? show(rateReal(real.season, real.adv, 'bpm', 'adv'), 'adv') || '-' : '-', show(rateReal(season, adv, 'bpm', 'adv'), 'adv') || '-', null)}
+      ${tile('球隊', real && real.team ? esc(real.team.abbr) : '-', team ? esc(team.abbr) : '自由球員', null)}
+      ${tile('薪資', real && real.contract ? M(real.contract.salary) : '-', crow ? M(crow.salary) : '-', null)}
+      ${tile('球隊薪資總額', real && real.team ? M(real.pay) : '-', pay === null ? '-' : M(pay), null, team ? tierOf(pay) : '')}
+    </div>
+    <div class="note">${team ? `<a href="team.html?team=${team.id}">${esc(team.abbr)} 球隊頁 →</a>　` : ''}<a href="mvp.html">MVP 排行 →</a>　<a href="salary.html?sid=${sc.scenario_id}">沙盒的薪資空間 →</a></div>
+  </section>
+
+  <div class="edit-grid">
+    <section><h2>基本資料 ${pe && !created ? '<span class="badge po">已修改</span>' : ''}</h2>
+      <div class="fields" id="bio-form">${BIO.map(([k, l, t]) => field(k, l, t, blank(p[k]) ? '' : p[k], real && !blank(real.p[k]) ? real.p[k] : '')).join('')}</div>
+      <div class="toolbar" style="margin-top:10px"><button data-act="save-bio"${dis}>儲存基本資料</button>
+        ${pe && !created ? `<button class="ghost sm" data-act="revert:players:${pe.edit_id}"${dis}>還原成真實資料</button>` : ''}</div>
+    </section>
+
+    <section><h2>球隊與合約 ${moved || ce ? '<span class="badge po">已修改</span>' : ''}</h2>
+      <div class="fields">
+        <label class="${moved ? 'edited' : ''}">所屬球隊<select id="f-team"><option value="">自由球員</option>${store.teams().map((t) =>
+          `<option value="${t.id}"${team && team.id === t.id ? ' selected' : ''}>${esc(t.abbr)} ${esc(t.name)}</option>`).join('')}</select>
+          ${moved ? `<span class="was">原本 ${real.team ? esc(real.team.abbr) : '自由球員'}</span>` : ''}</label>
+        <label class="${ce ? 'edited' : ''}">薪資（美元）<input id="f-salary" type="number" step="1" min="0" value="${crow ? Number(crow.salary) : ''}" placeholder="例 5000000">
+          ${ce && real && real.contract ? `<span class="was">原本 ${M(real.contract.salary)}</span>` : ''}</label>
+      </div>
+      <div class="toolbar" style="margin-top:10px">
+        <button data-act="save-team"${dis}>換隊</button><button data-act="save-salary"${dis}>${crow ? '儲存薪資' : '簽約'}</button>
+        ${moved ? `<button class="ghost sm" data-act="team-back"${dis}>回到原隊</button>` : ''}
+        ${ce ? `<button class="ghost sm" data-act="revert:contracts:${ce.edit_id}"${dis}>還原合約</button>` : ''}
+      </div>
+      <div class="note">換隊不走交易規則（2K 式直接改）；要照規則換人請用模擬交易頁。換隊時合約會跟著移過去。</div>
+    </section>
+  </div>
+
+  <section><h2>能力數據 ${re ? '<span class="badge po">已修改</span>' : ''} <span class="muted">${esc(store.season)} 例行賽；空白 = 用真實數字（灰色提示）</span></h2>
+    <div class="fields" id="rate-form">${RATE.map(([k, l, kind]) => {
+      const v = rateVal(k, kind), ph = ratePh(k, kind);
+      return `<label class="${v !== '' ? 'edited' : ''}">${esc(l)}<input data-k="${k}" data-kind="${kind}" type="number" step="any" value="${v}" placeholder="${ph}">${v !== '' && ph !== '' && real ? `<span class="was">原本 ${ph}</span>` : ''}</label>`;
+    }).join('')}</div>
+    <div class="toolbar" style="margin-top:10px">
+      <button data-act="save-rate"${dis}>套用能力數據</button>
+      <button class="ghost sm" type="button" data-scale="1.1">場均全部 ×1.1</button><button class="ghost sm" type="button" data-scale="0.9">×0.9</button>
+      ${re ? `<button class="ghost sm" data-act="revert:ratings:${re.edit_id}"${dis}>還原成真實數字</button>` : ''}
+    </div>
+    <div class="note">影響：球員頁、球隊頁的領先者、MVP 排行（BPM、得分）、球員比較的雷達圖。單場紀錄（每日最佳、週最佳、比賽頁）維持真實比賽。百分比填 0~100。</div>
+  </section>`;
+}
+
+function tile(k, a, b, delta, sub = '') {
+  const arrow = delta === null || delta === undefined || Math.abs(delta) < 1e-9 ? '' : delta > 0 ? `<span class="arrow-up">▲ ${fmt.n1(Math.abs(delta)).replace(/\.0$/, '')}</span>` : `<span class="arrow-down">▼ ${fmt.n1(Math.abs(delta)).replace(/\.0$/, '')}</span>`;
+  return `<div class="tile"><div class="k">${esc(k)}</div><div class="v" style="font-size:20px">${a} → ${b} ${arrow}</div>${sub ? `<div class="muted">${esc(sub)}</div>` : ''}</div>`;
+}
+
+/* ----- 區塊：修改紀錄 ----- */
+function editLog(store, sc) {
+  const rows = [];
+  const name = (id) => `<a href="#" data-go="${id}">${esc(store.player(id).name)}</a>`;
+  for (const e of store.edits.players) {
+    const id = e.op === 'add' ? -Number(e.edit_id) : Number(e.base_player_id);
+    const was = e.op === 'add' ? null : store.baseRow('players', id) || {}; // 只列跟真實不一樣的欄
+    rows.push([e.op === 'add' ? '自創球員' : '基本資料', name(id), e.op === 'add' ? `${esc(e.position || '')} ${e.height_cm ? esc(e.height_cm) + ' cm' : ''}`
+      : BIO.filter(([k]) => String(e[k] ?? '') !== String(was[k] ?? '')).map(([k, l]) => `${l} ${esc(was[k] || '-')} → ${esc(e[k] || '-')}`).join('、') || '（沒有差異）',
+      e.op === 'add' ? '' : `revert:players:${e.edit_id}`]);
+  }
+  for (const e of store.edits.contracts) rows.push([e.op === 'add' ? '簽約' : e.op === 'delete' ? '解約' : '合約', name(Number(e.player_id)), `${esc(store.team(e.team_id).abbr)} ${M(e.salary)}`, `revert:contracts:${e.edit_id}`]);
+  for (const e of store.edits.ratings) {
+    rows.push(['能力數據', name(Number(e.player_id)), RATE.filter(([k]) => !blank(e[k])).map(([k, l, kind]) => `${l} ${show(Number(e[k]), kind)}`).join('、'), `revert:ratings:${e.edit_id}`]);
+  }
+  for (const m of rosterMoves(store)) rows.push(['換隊', name(m.pid), `${m.from ? esc(store.team(m.from).abbr) : '自由球員'} → ${m.to ? esc(store.team(m.to).abbr) : '自由球員'}`, '']);
+  return `<section><h2>這個沙盒的修改 <span class="muted">${rows.length} 筆（傷病、犯規的修改在狀態看板）</span></h2>
+    ${rows.length ? `<div class="tablewrap"><table><thead><tr><th>類型</th><th>球員</th><th>內容</th><th></th></tr></thead><tbody>${rows.map(([k, who, what, rv]) =>
+      `<tr><td>${k}</td><td>${who}</td><td>${what}</td><td class="num">${rv ? `<button class="ghost sm" data-act="${rv}"${busy || !ui.config().gasUrl ? ' disabled' : ''}>還原</button>` : ''}</td></tr>`).join('')}</tbody></table></div>`
+      : '<div class="empty">還沒改任何東西</div>'}
+    <div class="note">換隊的還原：到該球員按「回到原隊」；整個沙盒重來：模擬交易頁的「重置情境」（交易、修改全部清掉）。</div></section>`;
+}
+
+/* ----- 寫入 ----- */
+async function write(store, payload, okText, tables, after) {
+  if (busy) return null;
+  busy = true; notice = { cls: 'info', text: '寫入中…' }; render(store);
+  let d = null;
+  try {
+    d = await T.gasPost(ui.config().gasUrl, Object.assign({ scenario_id: store.sid }, payload));
+    if (!d.ok) { notice = { cls: 'bad', text: `沒有寫入（${d.error}）：${d.message}` }; d = null; }
+    else {
+      await store.reload(tables);
+      const w = (d.warnings || []).map((x) => x.message).join('；');
+      notice = { cls: 'ok', text: okText(d) + (w ? `（提示：${w}）` : '') };
+    }
+  } catch (e) { notice = { cls: 'bad', text: e.message }; d = null; }
+  busy = false; armed = '';
+  if (d && after) { const r = after(d); if (r && r.then) await r; }
+  render(store);
+  return d;
+}
+
+function readFields(id) {
+  const o = {};
+  document.querySelectorAll(`#${id} [data-k]`).forEach((i) => {
+    let v = i.value.trim();
+    if (v !== '' && i.dataset.kind === 'pct') v = String(Number(v) / 100);
+    o[i.dataset.k] = v;
+  });
+  return o;
+}
+
+async function act(store, sc, a, btn) {
+  const pid = Number(ui.param('player')) || 0;
+  const SB = ['scenario_players', 'scenario_contracts', 'scenario_ratings', 'scenario_rosters'];
+  const nm = () => store.player(pid).name;
+  if (a.startsWith('revert:')) {
+    const [, table, editId] = a.split(':');
+    await write(store, { action: 'revertEdit', table, edit_id: Number(editId) }, () => '已還原', SB);
+    return;
+  }
+  if (a === 'create-player') {
+    const f = readFields('bio-form');
+    await write(store, { action: 'saveEdit', table: 'players', op: 'add', fields: f }, (d) => `建立 ${f.first_name} ${f.last_name}（id ${d.player_id}）`, SB,
+      (d) => ui.go({ player: d.player_id, new: '' }, true));
+    return;
+  }
+  if (a === 'delete-player') {
+    if (armed !== a) { armed = a; render(store); setTimeout(() => { if (armed === a) { armed = ''; render(store); } }, 4000); return; }
+    await write(store, { action: 'saveEdit', table: 'players', op: 'delete', edit_id: -pid }, () => '已刪除自創球員（陣容、合約、能力數據一起清掉）', SB,
+      () => ui.go({ player: '' }, true));
+    return;
+  }
+  if (a === 'save-bio') {
+    const f = readFields('bio-form');
+    const req = pid < 0 ? { op: 'update', edit_id: -pid } : { op: 'update', base_id: pid };
+    await write(store, Object.assign({ action: 'saveEdit', table: 'players', fields: f }, req), () => `已儲存 ${f.first_name} ${f.last_name} 的基本資料`, SB);
+    return;
+  }
+  if (a === 'save-rate') {
+    const f = readFields('rate-form');
+    const re = store.edits.ratings.find((e) => Number(e.player_id) === pid);
+    if (Object.values(f).every((v) => v === '')) {
+      if (re) await write(store, { action: 'revertEdit', table: 'ratings', edit_id: Number(re.edit_id) }, () => '全部留空 -> 回到真實數字', SB);
+      else { notice = { cls: 'info', text: '沒有填任何數字' }; render(store); }
+      return;
+    }
+    await write(store, { action: 'saveEdit', table: 'ratings', op: 'update', base_id: pid, fields: f }, () => `已套用 ${nm()} 的能力數據`, SB);
+    return;
+  }
+  if (a === 'save-team' || a === 'team-back') {
+    let to = document.getElementById('f-team').value;
+    if (a === 'team-back') {
+      const base = String(sc.base_date).slice(0, 10);
+      const t = withReal(store, () => store.currentTeam(pid, base));
+      to = t ? String(t.id) : '';
+    }
+    const d = await write(store, { action: 'setTeam', player_id: pid, team_id: to === '' ? '' : Number(to) },
+      (r) => `${nm()} -> ${r.to_team_id === '' ? '自由球員' : store.team(r.to_team_id).abbr}${r.team_count ? `（${r.team_count} 人）` : ''}`, SB);
+    // 合約跟著換隊（有合約、新球隊不是空白）
+    const crow = store.rows('contracts').find((r) => Number(r.player_id) === pid && (!r.season_id || r.season_id === store.season));
+    if (d && to !== '' && crow && Number(crow.team_id) !== Number(to)) {
+      const req = Number(crow.contract_id) > 0 ? { base_id: Number(crow.contract_id) } : { edit_id: -Number(crow.contract_id) };
+      await write(store, Object.assign({ action: 'saveEdit', table: 'contracts', op: 'update', fields: { team_id: Number(to) } }, req),
+        () => `${nm()} 換到 ${store.team(to).abbr}，合約跟著移過去`, SB);
+    }
+    return;
+  }
+  if (a === 'save-salary') {
+    const sal = document.getElementById('f-salary').value.trim();
+    const crow = store.rows('contracts').find((r) => Number(r.player_id) === pid && (!r.season_id || r.season_id === store.season));
+    const team = store.currentTeam(pid);
+    if (!crow && !team) { notice = { cls: 'bad', text: '自由球員要先加入球隊才能簽約' }; render(store); return; }
+    const req = !crow ? { op: 'add', fields: { player_id: pid, team_id: team.id, salary: sal } }
+      : Object.assign({ op: 'update', fields: { salary: sal } }, Number(crow.contract_id) > 0 ? { base_id: Number(crow.contract_id) } : { edit_id: -Number(crow.contract_id) });
+    await write(store, Object.assign({ action: 'saveEdit', table: 'contracts' }, req), () => `${nm()} 薪資 ${M(sal)}`, SB);
+  }
+}
+
+ui.boot({
+  active: 'edit',
+  sandbox: false, // 這頁自己套用沙盒（還要算真實 vs 沙盒）
+  tables: ['teams', 'players', 'games', 'player_game_stats'],
+  optional: ['roster_stints', 'contracts', 'player_advanced_stats', 'advanced_metrics', 'league_rules', 'seasons', 'award_votes',
+    'injuries', 'discipline_events', 'suspensions'].concat(NBA.ui.SANDBOX_TABLES),
+  render,
+});
+</script>
+</body>
+</html>

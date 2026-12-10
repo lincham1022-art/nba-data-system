@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>戰績 - NBA 資料整理系統</title>
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<main>
+  <div id="status" class="status">讀取中…</div>
+  <div id="content" style="display:grid;gap:16px"></div>
+</main>
+<script src="js/datastore.js"></script>
+<script src="js/ui.js"></script>
+<script>
+const { ui } = NBA;
+const { esc, fmt, link } = ui;
+
+const TABS = [['table', '戰績排名'], ['h2h', '兩隊對戰'], ['b2b', '背靠背']];
+const CONF = { East: '東區', West: '西區' };
+const SEED = { playoff: ['季後賽', 'ok'], playin: ['附加賽', 'po'], out: ['', ''] };
+const wl = (a) => `${a[0]}-${a[1]}`;
+const f1 = (v) => (v === null || v === undefined ? '-' : v.toFixed(1));
+const signed = (v) => (v === null || v === undefined ? '-' : `<span style="color:var(${v > 0 ? '--ok' : v < 0 ? '--bad' : '--muted'})">${v > 0 ? '+' : ''}${v.toFixed(1)}</span>`);
+const teamCell = (t) => `<a href="team.html?team=${t.id}">${esc(t.abbr)}</a> <span class="muted">${esc(t.name)}</span>`; // 點隊名 -> 球隊頁（對戰從球隊頁進）
+
+function render(store) {
+  const el = document.getElementById('content');
+  const dates = store.gameDates();
+  if (!dates.length) { el.innerHTML = '<section class="empty">games 表沒有這一季的比賽</section>'; return; }
+  const tab = TABS.some(([k]) => k === ui.param('tab')) ? ui.param('tab') : 'table';
+  const teams = store.teams();
+
+  el.innerHTML = `
+    <section>
+      <div class="toolbar"><h1 class="grow">戰績</h1><div id="tools" class="toolbar"></div></div>
+      <div class="tabs" style="margin-top:12px">${TABS.map(([k, l]) => `<button data-tab="${k}" class="${k === tab ? 'on' : ''}">${l}</button>`).join('')}</div>
+    </section>
+    <div id="panel" style="display:grid;gap:16px"></div>`;
+  el.querySelectorAll('[data-tab]').forEach((b) => { b.onclick = () => ui.go({ tab: b.dataset.tab === 'table' ? '' : b.dataset.tab }); });
+  const tools = document.getElementById('tools');
+  const panel = document.getElementById('panel');
+
+  if (tab === 'table') {
+    // ----- 戰績排名（東西區，到某天為止）-----
+    const regular = dates.filter((d) => store.rows('games').some((g) => g.game_date === d && g.game_type === 'Regular'));
+    const last = regular[regular.length - 1] || store.latestDate();
+    const asked = ui.param('date');
+    const date = asked && asked >= dates[0] && asked <= last ? asked : last;
+    tools.innerHTML = `<label>截至<input type="date" id="f-date" value="${date}" min="${dates[0]}" max="${last}"></label><button class="ghost sm" id="f-latest">最新</button>`;
+    document.getElementById('f-date').onchange = (e) => e.target.value && ui.go({ date: e.target.value === last ? '' : e.target.value }, true);
+    document.getElementById('f-latest').onclick = () => ui.go({ date: '' }, true);
+    const rows = store.standings({ date });
+    const confs = [...new Set(rows.map((r) => r.conference))];
+    panel.innerHTML = confs.map((c) => `<section><h2>${esc(CONF[c] || c || '未分區')}</h2><div id="tbl-${esc(c)}"></div></section>`).join('') +
+      `<div class="note">截至 ${esc(fmt.date(date))}，只算例行賽。勝差 = 與同分區第一名的差距；1~6 名進季後賽、7~10 名打附加賽（Play-In）。
+        同勝率時依勝場、再依場均淨勝分排序——官方的 tiebreaker 先比對戰成績、分組冠軍等，結果可能不同。點球隊名稱看它和其他隊的對戰。</div>`;
+    for (const c of confs) {
+      ui.table(document.getElementById('tbl-' + c), [
+        { key: 'rank', label: '#', num: true, render: (r) => `${r.rank}${r.seed && SEED[r.seed][0] ? ` <span class="badge ${SEED[r.seed][1]}">${SEED[r.seed][0]}</span>` : ''}` },
+        { key: 'team', label: '球隊', value: (r) => r.team.abbr, render: (r) => teamCell(r.team) },
+        { key: 'wins', label: '勝', num: true }, { key: 'losses', label: '敗', num: true },
+        { key: 'pct', label: '勝率', num: true, fmt: (v) => (v === null ? '-' : v.toFixed(3).replace(/^0/, '')) },
+        { key: 'gb', label: '勝差', num: true, fmt: (v) => (v ? v.toFixed(1) : '-') },
+        { key: 'home', label: '主場', value: (r) => r.home[0], render: (r) => wl(r.home) },
+        { key: 'away', label: '客場', value: (r) => r.away[0], render: (r) => wl(r.away) },
+        { key: 'conf', label: '同分區', value: (r) => r.conf[0], render: (r) => wl(r.conf) },
+        { key: 'div', label: '同組', value: (r) => r.div[0], render: (r) => wl(r.div) },
+        { key: 'last10', label: '近 10 場', value: (r) => r.last10[0], render: (r) => wl(r.last10) },
+        { key: 'streak', label: '連勝敗', value: (r) => (r.streak[0] === 'W' ? 1 : -1) * Number(r.streak.slice(1) || 0),
+          render: (r) => (r.streak ? `<span style="color:var(${r.streak[0] === 'W' ? '--ok' : '--bad'})">${r.streak[0] === 'W' ? '連勝' : '連敗'} ${r.streak.slice(1)}</span>` : '-') },
+        { key: 'ppg', label: '得分', num: true, fmt: f1 }, { key: 'oppg', label: '失分', num: true, fmt: f1 },
+        { key: 'diff', label: '淨勝分', num: true, render: (r) => signed(r.diff) },
+      ], { rows: rows.filter((r) => r.conference === c), sortKey: 'rank', sortDir: 'asc', empty: '還沒有比賽' });
+    }
+  } else if (tab === 'h2h') {
+    // ----- 兩隊對戰 -----
+    const opts = teams.map((t) => `<option value="${t.id}">${esc(t.abbr)} ${esc(t.name)}</option>`).join('');
+    const a = ui.param('a') || String(teams[0].id);
+    const bAsk = ui.param('b');
+    const b = bAsk && bAsk !== a ? bAsk : String(teams.find((t) => String(t.id) !== a).id);
+    tools.innerHTML = `<label>球隊 A<select id="f-a">${opts}</select></label><button class="ghost sm" id="f-swap" title="交換">⇄</button><label>球隊 B<select id="f-b">${opts}</select></label>`;
+    document.getElementById('f-a').value = a; document.getElementById('f-b').value = b;
+    document.getElementById('f-a').onchange = (e) => ui.go({ a: e.target.value }, true);
+    document.getElementById('f-b').onchange = (e) => ui.go({ b: e.target.value }, true);
+    document.getElementById('f-swap').onclick = () => ui.go({ a: b, b: a }, true);
+    const h = store.headToHead(a, b);
+    const st = new Map(store.standings().map((r) => [r.team.id, r]));
+    const side = (t, wins, ppg) => {
+      const s = st.get(t.id);
+      return `<div class="tile"><div class="k">${esc(t.city)} ${esc(t.name)}${s ? `・本季 ${s.wins}-${s.losses}（${esc(CONF[s.conference] || '')}第 ${s.rank}）` : ''}</div>
+        <div class="v">${wins} 勝</div><div class="muted">交手場均 ${f1(ppg)} 分</div></div>`;
+    };
+    panel.innerHTML = `<section>
+        <div class="tiles">${side(h.a, h.aWins, h.aPpg)}${side(h.b, h.bWins, h.bPpg)}</div>
+      </section>
+      <section><h2>交手紀錄 <span class="muted">${h.games.length} 場</span></h2>${h.games.length ? `<div class="tablewrap"><table>
+        <thead><tr><th>日期</th><th>賽別</th><th>主場</th><th class="num">${esc(h.a.abbr)}</th><th class="num">${esc(h.b.abbr)}</th><th>勝方</th><th>${esc(h.a.abbr)} 得分王</th><th>${esc(h.b.abbr)} 得分王</th></tr></thead>
+        <tbody>${h.games.map((g) => {
+          const top = (x) => (x ? `${link.player(store, x.player_id)} ${x.pts}` : '<span class="muted">-</span>');
+          const w = g.winner === h.a.id ? h.a : h.b;
+          return `<tr><td>${link.game(g.game_id, esc(g.date))}</td><td>${g.game_type === 'Playoffs' ? '<span class="badge po">季後賽</span>' : '例行賽'}</td>
+            <td>${esc(g.aHome ? h.a.abbr : h.b.abbr)}</td><td class="num">${g.winner === h.a.id ? `<b>${g.aPts}</b>` : g.aPts}</td><td class="num">${g.winner === h.b.id ? `<b>${g.bPts}</b>` : g.bPts}</td>
+            <td>${esc(w.abbr)}${Math.abs(g.aPts - g.bPts) <= 3 ? ' <span class="muted">（3 分內）</span>' : ''}</td><td>${top(g.topA)}</td><td>${top(g.topB)}</td></tr>`;
+        }).join('')}</tbody></table></div>` : '<div class="empty">這一季兩隊還沒交手</div>'}</section>
+      <div class="note">本季所有已打完的交手（例行賽 + 季後賽）。點日期看單場 box score。</div>`;
+  } else {
+    // ----- 背靠背 -----
+    const rows = store.backToBacks();
+    const tSel = ui.param('team');
+    const all = rows.reduce((s, r) => [s[0] + r.secondW, s[1] + r.secondL], [0, 0]);
+    const leaguePct = all[0] + all[1] ? all[0] / (all[0] + all[1]) : null;
+    panel.innerHTML = `<section>
+        <div class="tiles">
+          <div class="tile"><div class="k">全聯盟背靠背組數</div><div class="v">${all[0] + all[1]}</div></div>
+          <div class="tile"><div class="k">背靠背第二場勝率（全聯盟）</div><div class="v">${fmt.pct(leaguePct)}</div></div>
+          <div class="tile"><div class="k">第二場對手以逸待勞（前一天沒比賽）</div><div class="v">${rows.reduce((s, r) => s + r.restedOpp, 0)}</div></div>
+        </div></section>
+      <section><div id="sets"></div><div id="tbl"></div>
+        <div class="note">背靠背 = 連續兩天都有例行賽。「第二場勝率 − 其他場勝率」為負代表連續作戰時表現下滑；全聯盟兩隊同時背靠背時兩邊都算。點球隊看每一組。</div></section>`;
+    ui.table(document.getElementById('tbl'), [
+      { key: 'team', label: '球隊', value: (r) => r.team.abbr, render: (r) => `<a href="#" data-team="${r.team.id}">${esc(r.team.abbr)}</a> <span class="muted">${esc(r.team.name)}</span>` },
+      { key: 'count', label: '背靠背組數', num: true },
+      { key: 'second', label: '第二場戰績', value: (r) => r.secondW, render: (r) => `${r.secondW}-${r.secondL}` },
+      { key: 'secondPct', label: '第二場勝率', num: true, fmt: fmt.pct },
+      { key: 'otherPct', label: '其他場勝率', num: true, fmt: fmt.pct },
+      { key: 'gap', label: '差距', num: true, value: (r) => (r.secondPct === null || r.otherPct === null ? null : r.secondPct - r.otherPct),
+        render: (r) => (r.secondPct === null || r.otherPct === null ? '-' : signed((r.secondPct - r.otherPct) * 100).replace(/<\/span>$/, ' 點</span>')) },
+      { key: 'first', label: '第一場戰績', value: (r) => r.firstW, render: (r) => `${r.firstW}-${r.firstL}` },
+      { key: 'restedOpp', label: '對手以逸待勞', num: true },
+    ], { rows, sortKey: 'count', empty: '沒有比賽資料' });
+    panel.querySelectorAll('[data-team]').forEach((x) => { x.onclick = (e) => { e.preventDefault(); ui.go({ team: x.dataset.team === tSel ? '' : x.dataset.team }, true); }; });
+    if (tSel) {
+      const r = rows.find((x) => String(x.team.id) === tSel);
+      const g = (x) => `${link.game(x.game_id, esc(x.date))} ${x.home ? 'vs' : '@'} ${esc(store.team(x.opp).abbr)} <span class="badge ${x.win ? 'ok' : 'bad'}">${x.win ? 'W' : 'L'} ${x.mine}-${x.theirs}</span>`;
+      document.getElementById('sets').innerHTML = r ? `<div class="card" style="margin-bottom:12px"><b>${esc(r.team.city)} ${esc(r.team.name)} 的背靠背（${r.count} 組）</b>
+        <div class="tablewrap" style="margin-top:8px"><table><thead><tr><th>第一場</th><th>第二場</th><th>第二場對手</th></tr></thead><tbody>${r.sets.map((s) =>
+          `<tr><td>${g(s.first)}</td><td>${g(s.second)}</td><td>${s.restedOpp ? '<span class="badge po">以逸待勞</span>' : '<span class="muted">前一天也有比賽</span>'}</td></tr>`).join('')}</tbody></table></div></div>` : '';
+    }
+  }
+}
+
+ui.boot({ active: 'standings', tables: ['teams', 'players', 'games', 'player_game_stats'], render });
+</script>
+</body>
+</html>

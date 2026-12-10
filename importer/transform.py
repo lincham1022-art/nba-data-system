@@ -192,6 +192,7 @@ def build_players(seasons, pgs_all):
             for r in (load(f) or {}).get("CommonTeamRoster", []):
                 pid = r["PLAYER_ID"]
                 ROSTER_TEAM[pid] = (season, r["TeamID"])
+                ROSTERS.setdefault(season, {})[pid] = r["TeamID"]
                 if pid not in players:
                     first, _, last = (r.get("PLAYER") or "").partition(" ")
                     players[pid] = {c: "" for c in COLS["players"]} | {
@@ -227,6 +228,7 @@ def build_players(seasons, pgs_all):
 
 
 ROSTER_TEAM = {}  # player_id -> (球季, 季末所屬球隊)，來自 PlayerIndex
+ROSTERS = {}  # 球季 -> {player_id: team_id}，官方各隊名單（--rosters 快取）；推導陣容時用來補「在名單上但沒出賽」的人
 
 
 def build_stints(games_all, pgs_all, player_ids=()):
@@ -252,19 +254,65 @@ def build_stints(games_all, pgs_all, player_ids=()):
                        "start_reason": "OTHER", "end_reason": "OTHER"}
         last_day = date.fromisoformat(season_end) - timedelta(days=OPEN_STINT_DAYS)
         if date.fromisoformat(cur["end_date"]) >= last_day:
+            cur["_last"] = cur["end_date"]
             cur["end_date"], cur["end_reason"] = "", ""  # 季末仍在隊上
         stints.append(cur)
-    # 整季沒出賽但掛在名單上的人：從開季到季末都算在該隊（原因 OTHER）
-    for pid in player_ids:
-        if pid not in apps and ROSTER_TEAM.get(pid, ("", 0))[1]:
-            season, tid = ROSTER_TEAM[pid]
-            if season in season_start:
-                stints.append({"player_id": pid, "team_id": tid, "start_date": season_start[season], "end_date": "",
-                               "start_reason": "OTHER", "end_reason": ""})
+    add_roster_stints(stints, games_all, set(player_ids))
     stints.sort(key=lambda s: (s["start_date"], s["player_id"]))
     for i, s in enumerate(stints, 1):
         s["stint_id"] = i
     return stints
+
+
+def add_roster_stints(stints, games_all, keep):
+    """
+    用官方名單補陣容（只靠出賽推導會漏人）
+      在名單上、但這季還沒替這隊出賽（長傷、剛簽、剛交易來還沒上場）-> 補一段：開季（或這季前一段結束隔天）到季末
+      最新一季、在名單上、最後一段就是這隊、只是很久沒上場（季中受傷）-> 這段改成沒結束（end_date 空白）
+    名單是抓資料當下的名單：最新一季 = 目前陣容；舊賽季 = 季末陣容
+    """
+    if not ROSTERS:
+        return
+    s_start, s_end = {}, {}
+    for g in games_all:
+        s = g["season_id"]
+        s_start[s] = min(s_start.get(s, g["game_date"]), g["game_date"])
+        s_end[s] = max(s_end.get(s, g["game_date"]), g["game_date"])
+    latest = max(s_start) if s_start else ""
+    by_pid = defaultdict(list)
+    for x in stints:
+        by_pid[x["player_id"]].append(x)
+    added = reopened = 0
+    for season in sorted(ROSTERS):
+        if season not in s_start:
+            continue
+        a, z, is_latest = s_start[season], s_end[season], season == latest
+        for pid, tid in ROSTERS[season].items():
+            if not tid or pid not in keep:
+                continue
+            mine = sorted(by_pid[pid], key=lambda x: x["start_date"])
+            here = [x for x in mine if x["team_id"] == tid and x["start_date"] <= z and (x["end_date"] == "" or x["end_date"] >= a)]
+            if here:
+                last = mine[-1]
+                if is_latest and last["team_id"] == tid and last["end_date"]:
+                    last["end_date"], last["end_reason"] = "", ""
+                    reopened += 1
+                continue
+            # 這季在別隊打過 -> 從那段結束隔天開始；那段若被當成「季末仍在隊上」，改回最後一場
+            start = a
+            for x in mine:
+                if x["start_date"] <= z and (x["end_date"] == "" or x["end_date"] >= a):
+                    if x["end_date"] == "":
+                        x["end_date"], x["end_reason"] = x.get("_last", x["start_date"]), "OTHER"
+                    start = max(start, (date.fromisoformat(x["end_date"]) + timedelta(days=1)).isoformat())
+            if start > z:  # 別隊那段一路延續到季末之後（名單和出賽對不起來）-> 以出賽為準，不補
+                continue
+            new = {"player_id": pid, "team_id": tid, "start_date": start, "end_date": "" if is_latest else z,
+                   "start_reason": "OTHER", "end_reason": "" if is_latest else "OTHER"}
+            stints.append(new)
+            by_pid[pid].append(new)
+            added += 1
+    print(f"  官方名單補陣容：新增 {added} 段、改成仍在隊上 {reopened} 段")
 
 
 def write(name, rows):

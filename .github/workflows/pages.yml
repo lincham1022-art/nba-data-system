@@ -1,0 +1,33 @@
+# 推到 GitHub 後自動把 web/ 發佈到 GitHub Pages（只發佈 web 資料夾，importer、gas、測試都不會放上網站）
+# 第一次：repo 的 Settings > Pages > Build and deployment > Source 選「GitHub Actions」
+name: 發佈網頁
+
+on:
+  push:
+    branches: [main, master]
+    paths: ['web/**', '.github/workflows/pages.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: web
+      - id: deployment
+        uses: actions/deploy-pages@v4

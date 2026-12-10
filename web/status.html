@@ -1,0 +1,360 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>球員狀態看板 - NBA 資料整理系統</title>
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<main>
+  <div id="status" class="status">讀取中…</div>
+  <div id="content" style="display:grid;gap:16px"></div>
+</main>
+<script src="js/datastore.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/trade.js"></script>
+<script>
+const { ui } = NBA;
+const T = NBA.trade;
+const { esc, fmt, link } = ui;
+
+const SEV = { out: 4, doubtful: 3, questionable: 2, probable: 1 };
+const INJ_BADGE = { out: 'bad', doubtful: 'bad', questionable: 'po', probable: 'ok' };
+const EVENT = { technical: '技術犯規', flagrant1: '一級惡意犯規', flagrant2: '二級惡意犯規', ejection: '驅逐出場' };
+const OP = { add: ['情境新增', 'ok'], update: ['情境修改', 'po'], delete: ['情境刪除', 'bad'] };
+const EDIT_TABLES = ['scenario_injuries', 'scenario_discipline'];
+const teamTag = (t) => (t ? esc(t.abbr) : '-');
+
+/* 這一頁的暫存狀態（表單、通知、兩段確認） */
+let form = null;      // { kind: 'injury' | 'discipline', mode: 'add' | 'edit', row, pid }
+let notice = null, busy = false, armed = '';
+
+function render(store) {
+  const el = document.getElementById('content');
+  const dates = store.gameDates();
+  if (!dates.length) { el.innerHTML = '<section class="empty">games 表沒有這一季的比賽</section>'; return; }
+
+  /* ----- 情境：真實資料（唯讀）或某個情境（可修改） ----- */
+  const cfg = ui.config();
+  const scenarios = T.scenarios(store).filter((s) => s.season === store.season);
+  const sidAsk = Number(ui.param('sid')) || (new URLSearchParams(location.search).has('sid') ? 0 : ui.sandboxId()); // 網址沒指定 -> 全站沙盒的情境
+  const sc = scenarios.find((s) => s.scenario_id === sidAsk) || null;
+  const sid = sc ? sc.scenario_id : 0;
+  store.useScenario(sid);
+  const canEdit = !!sid && !!cfg.gasUrl && !busy;
+
+  const TABS = [['injury', '傷病'], ['suspension', '禁賽'], ['discipline', '犯規累積'], ['roster', '球隊陣容']].concat(sid ? [['edits', `修改紀錄（${store.edits.injuries.length + store.edits.discipline.length}）`]] : []);
+  const tab = TABS.some(([k]) => k === ui.param('tab')) ? ui.param('tab') : 'injury';
+  const asked = ui.param('date');
+  const date = asked && asked >= dates[0] && asked <= store.latestDate() ? asked : store.latestDate();
+  const type = ui.param('type') === 'Playoffs' ? 'Playoffs' : 'Regular';
+  const teams = store.teams();
+  const teamParam = ui.param('team');
+  const team = tab === 'roster' ? (teamParam || String(teams[0] ? teams[0].id : '')) : teamParam;
+  const st = ui.param('st');
+  const inTeam = (r) => !team || (r.team && String(r.team.id) === team);
+
+  const injuries = store.activeInjuries(date).filter(inTeam);
+  const susp = store.activeSuspensions(date).filter(inTeam);
+  const watch = store.disciplineWatch(date, type).filter(inTeam);
+  const near = (r) => (r.techLeft !== null && r.techLeft <= 2) || (r.flagLeft > 0 && r.flagLeft <= 2);
+  const tile = (key, label, n, cls) =>
+    `<button class="tile ${cls}" data-tab="${key}"><div class="k">${label}</div><div class="v">${n}</div></button>`;
+
+  el.innerHTML = `
+    <section>
+      <div class="toolbar">
+        <h1 class="grow">球員狀態看板</h1>
+        <label>資料<select id="f-sid"><option value="0">真實資料（唯讀）</option>${scenarios.map((s) =>
+          `<option value="${s.scenario_id}">情境 #${s.scenario_id} ${esc(s.name)}</option>`).join('')}</select></label>
+        <label>日期<input type="date" id="f-date" value="${date}" min="${dates[0]}" max="${store.latestDate()}"></label>
+        <button class="ghost sm" id="f-latest">最新</button>
+        <label>球隊<select id="f-team">${tab === 'roster' ? '' : '<option value="">全部</option>'}${teams.map((t) =>
+          `<option value="${t.id}">${esc(t.abbr)} ${esc(t.name)}</option>`).join('')}</select></label>
+      </div>
+      ${sid ? `<div class="notice info" style="margin-top:10px">正在看 <b>情境 #${sid}「${esc(sc.name)}」</b>：可以新增、修改、刪除傷病與犯規紀錄。修改只存在這個情境裡（模擬交易的檢查也會用），真實資料不會被動到；
+          到「修改紀錄」可以逐筆還原，模擬交易頁的「一鍵重置」會連修改一起清掉。</div>`
+        : `<div class="note">以 ${esc(date)} 當天的狀態計算；球隊依當天所屬球隊（roster_stints）。${scenarios.length ? '上方「資料」切到某個情境，就可以新增或修改傷病、犯規紀錄。'
+          : '想修改傷病或犯規紀錄：先到<a href="trade.html">模擬交易</a>建立情境（沙盒），再回來這裡選它。'}</div>`}
+      ${sid && !cfg.gasUrl ? '<div class="notice bad" style="margin-top:10px">還沒設定 Apps Script 網址，只能看不能改。右上角「設定」填入 …/exec 網址。</div>' : ''}
+      ${notice ? `<div class="notice ${notice.cls}" style="margin-top:10px">${esc(notice.text)}</div>` : ''}
+    </section>
+    <section><div class="tiles">
+      ${tile('injury', '缺陣（Out）', injuries.filter((r) => r.status === 'out').length, 'bad')}
+      ${tile('injury', '可能缺陣／出賽成疑', injuries.filter((r) => r.status === 'doubtful' || r.status === 'questionable').length, 'warn')}
+      ${tile('suspension', '禁賽中／待執行', susp.length, 'bad')}
+      ${tile('discipline', '犯規接近門檻', watch.filter(near).length, 'warn')}
+    </div></section>
+    <section>
+      <div class="tabs">${TABS.map(([k, l]) => `<button data-tab="${k}" class="${k === tab ? 'on' : ''}">${l}</button>`).join('')}</div>
+      <div id="panel"></div>
+    </section>`;
+
+  document.getElementById('f-sid').value = String(sid);
+  document.getElementById('f-sid').onchange = (e) => { form = null; notice = null; ui.go({ sid: e.target.value, tab: tab === 'edits' ? '' : tab }); };
+  document.getElementById('f-team').value = team;
+  document.getElementById('f-date').onchange = (e) => e.target.value && ui.go({ date: e.target.value === store.latestDate() ? '' : e.target.value }, true);
+  document.getElementById('f-latest').onclick = () => ui.go({ date: '' }, true);
+  document.getElementById('f-team').onchange = (e) => ui.go({ team: e.target.value }, true);
+  el.querySelectorAll('[data-tab]').forEach((b) => { b.onclick = () => { form = null; ui.go({ tab: b.dataset.tab, p: '' }); }; });
+
+  const panel = document.getElementById('panel');
+  const player = (r) => link.player(store, r.player_id);
+  const pname = { key: 'name', label: '球員', value: (r) => r.player.name, render: player };
+  const tcol = { key: 'team', label: '球隊', value: (r) => (r.team ? r.team.abbr : ''), render: (r) => teamTag(r.team) };
+  const editMark = (r) => (r._edit ? ` <span class="badge ${OP[r._edit.op][1]}" title="${esc(r._edit.note || '')}">${OP[r._edit.op][0]}</span>` : '');
+  const dis = (cond, why) => (cond ? ` disabled title="${esc(why)}"` : '');
+  const noEditWhy = !cfg.gasUrl ? '要先設定 Apps Script 網址' : '處理中';
+
+  /* ----- 寫入（Apps Script）----- */
+  const post = (payload) => T.gasPost(cfg.gasUrl, Object.assign({ scenario_id: sid }, payload));
+  async function write(payload, okText) {
+    if (busy) return;
+    busy = true; notice = { cls: 'info', text: '寫入中…' }; render(store);
+    try {
+      const d = await post(payload);
+      if (!d.ok) notice = { cls: 'bad', text: `沒有寫入（${d.error}）：${d.message}` };
+      else {
+        await store.reload(EDIT_TABLES);
+        notice = { cls: 'ok', text: okText(d) };
+        form = null;
+      }
+    } catch (e) { notice = { cls: 'bad', text: e.message }; }
+    busy = false; armed = ''; render(store);
+  }
+  const arm = (k) => { armed = k; setTimeout(() => { if (armed === k) { armed = ''; render(store); } }, 4000); };
+  /** 兩段確認的按鈕：第一次按變紅「再按一次」 */
+  const confirmBtn = (key, label, cls = 'ghost sm') => `<button class="${armed === key ? 'danger sm armed' : cls}" data-act="${esc(key)}"${dis(!canEdit, noEditWhy)}>${armed === key ? '再按一次確定' : label}</button>`;
+
+  /* ----- 球員選擇：datalist「名字 #id」 ----- */
+  const playerList = () => `<datalist id="dl-players">${[...store.playersById.values()].map((p) => {
+    const t = store.currentTeam(p.player_id, date);
+    return `<option value="${esc(p.name)} #${p.player_id}">${t ? esc(t.abbr) : ''}</option>`;
+  }).join('')}</datalist>`;
+  const pidOf = (v) => { const m = String(v || '').match(/#(\d+)\s*$/); return m ? Number(m[1]) : null; };
+
+  if (tab === 'injury') {
+    const rows = injuries.filter((r) => !st || r.status === st);
+    panel.innerHTML = `<div class="toolbar" style="margin-bottom:10px"><label>狀態<select id="f-st"><option value="">全部</option>
+        ${Object.keys(SEV).map((k) => `<option value="${k}">${esc(ui.STATUS[k])}</option>`).join('')}</select></label>
+        <span class="muted grow">${rows.length} 人</span>
+        ${sid ? `<button id="btn-add-inj"${dis(!canEdit, noEditWhy)}>＋ 新增傷病</button>` : ''}</div>
+      <div id="frm"></div><div id="tbl"></div>
+      <div class="note">資料來源：NBA 官方每日傷病報告（同部位連續出現算同一段傷病；下一場不在報告上 = 回歸日）。只收 Injury/Illness，不含個人原因。</div>`;
+    document.getElementById('f-st').value = st;
+    document.getElementById('f-st').onchange = (e) => ui.go({ st: e.target.value }, true);
+    const cols = [
+      { key: 'name', label: '球員', value: (r) => r.player.name, render: (r) => player(r) + editMark(r) }, tcol, { key: 'body_part', label: '部位' },
+      { key: 'status', label: '狀態', value: (r) => SEV[r.status] || 0,
+        render: (r) => `<span class="badge ${INJ_BADGE[r.status] || ''}">${esc(ui.STATUS[r.status] || r.status)}</span>` },
+      { key: 'reported_date', label: '回報日' }, { key: 'days', label: '已持續（天）', num: true },
+      { key: 'expected_return', label: '預計回歸', fmt: (v) => v || '-' },
+    ];
+    if (sid) cols.push({ key: 'ops', label: '', sort: false, render: (r) =>
+      `<button class="ghost sm" data-edit-inj="${r.injury_id}"${dis(!canEdit, noEditWhy)}>修改</button> ${confirmBtn('del-inj:' + r.injury_id, '刪除')}` });
+    ui.table(document.getElementById('tbl'), cols, { rows, sortKey: 'status', empty: '這天沒有傷病紀錄' });
+    if (sid) {
+      const addBtn = document.getElementById('btn-add-inj');
+      addBtn.onclick = () => { form = { kind: 'injury', mode: 'add' }; render(store); };
+      panel.querySelectorAll('[data-edit-inj]').forEach((b) => { b.onclick = () => {
+        const r = store.rows('injuries').find((x) => String(x.injury_id) === b.dataset.editInj);
+        form = { kind: 'injury', mode: 'edit', row: r }; render(store);
+      }; });
+      bindConfirm(panel, 'del-inj:', (id) => write(idPayload('injuries', 'delete', id), () => '已在這個情境刪除這筆傷病（真實資料不變，可在修改紀錄還原）'));
+      if (form && form.kind === 'injury') drawInjuryForm(document.getElementById('frm'));
+    }
+  } else if (tab === 'suspension') {
+    panel.innerHTML = `<div id="tbl"></div>
+      <div class="note">自動禁賽由犯規累積推算（技術犯規、惡意犯規點數）；個案禁賽來自 manual_suspensions.csv。「待執行」= 已觸發但還沒輪到比賽；結束日 = 從開始日算起球隊第 N 場。
+        ${sid && store.edits.discipline.length ? '<b>這個情境有改過犯規紀錄，自動禁賽已依情境裡的犯規重新推算。</b>' : ''}</div>`;
+    ui.table(document.getElementById('tbl'), [
+      { key: 'name', label: '球員', value: (r) => r.player.name, render: (r) => player(r) + (r._derived && sid && store.edits.discipline.length ? ' <span class="badge po">情境推算</span>' : '') },
+      tcol, { key: 'reason', label: '原因' },
+      { key: 'serving', label: '狀態', value: (r) => (r.serving ? 1 : 0),
+        render: (r) => `<span class="badge ${r.serving ? 'bad' : 'po'}">${r.serving ? '禁賽中' : '待執行'}</span>` },
+      { key: 'start_date', label: '開始', fmt: (v) => v || '下一場' },
+      { key: 'end_date', label: '預計結束', fmt: (v) => v || '-' },
+      { key: 'games_total', label: '場數', num: true },
+    ], { rows: susp, sortKey: 'serving', empty: '這天沒有禁賽中或待執行的禁賽' });
+  } else if (tab === 'discipline') {
+    const urgent = (r) => Math.min(r.techLeft === null ? 99 : r.techLeft, r.flagLeft > 0 ? r.flagLeft : 99);
+    const pSel = Number(ui.param('p')) || 0;
+    panel.innerHTML = `<div class="toolbar" style="margin-bottom:10px"><label>賽別<select id="f-type"><option value="Regular">例行賽</option><option value="Playoffs">季後賽</option></select></label>
+        <span class="muted grow">${watch.length} 人有紀錄、${watch.filter(near).length} 人接近門檻</span>
+        ${sid ? `<button id="btn-add-dis"${dis(!canEdit, noEditWhy)}>＋ 新增犯規</button>` : ''}</div>
+      <div id="frm"></div><div id="events"></div><div id="tbl"></div>
+      <div class="note">門檻：技術犯規 ${type === 'Regular' ? '第 16 次禁賽 1 場，之後每 2 次 1 場' : '第 7 次禁賽 1 場'}；惡意犯規 ${NBA.FLAGRANT_PTS[type]} 點禁賽 1 場。被聯盟事後撤銷的技術犯規看不出來，數字可能偏高${sid ? '；在情境裡可以按「明細」把某次犯規標成撤銷' : '，要靠手動改 rescinded'}。</div>`;
+    document.getElementById('f-type').value = type;
+    document.getElementById('f-type').onchange = (e) => ui.go({ type: e.target.value === 'Regular' ? '' : e.target.value }, true);
+    ui.table(document.getElementById('tbl'), [
+      pname, tcol,
+      { key: 'technical', label: '技術犯規', num: true },
+      { key: 'techNext', label: '下個門檻', num: true, fmt: (v) => (v === null ? '-' : v) },
+      { key: 'urgent', label: '還差', num: true, value: urgent,
+        render: (r) => { const u = urgent(r); return u === 99 ? '-' : `<span class="badge ${u <= 1 ? 'bad' : u <= 2 ? 'po' : ''}">${u}</span>`; },
+        title: '距離下一次自動禁賽最少還差幾次（技術犯規次數或惡意犯規點數）' },
+      { key: 'flagrant_points', label: '惡意犯規點數', num: true, render: (r) => `${r.flagrant_points} / ${r.flagCap}` },
+      { key: 'ejection', label: '驅逐', num: true },
+      { key: 'ops', label: '', sort: false, render: (r) => `<button class="ghost sm" data-p="${r.player_id}">${r.player_id === pSel ? '收起' : '明細'}</button>` },
+    ], { rows: watch, sortKey: 'urgent', sortDir: 'asc', empty: '這天以前沒有犯規紀錄' });
+    panel.querySelectorAll('[data-p]').forEach((b) => { b.onclick = () => ui.go({ p: Number(b.dataset.p) === pSel ? '' : b.dataset.p }, true); });
+    if (pSel) drawEvents(document.getElementById('events'), pSel);
+    if (sid) {
+      document.getElementById('btn-add-dis').onclick = () => { form = { kind: 'discipline', mode: 'add', pid: pSel || null }; render(store); };
+      if (form && form.kind === 'discipline') drawDisciplineForm(document.getElementById('frm'));
+    }
+  } else if (tab === 'roster') {
+    const board = store.rosterBoard(team, date);
+    const t = store.team(team);
+    panel.innerHTML = `<div class="toolbar" style="margin-bottom:10px"><b>${esc(t.abbr)} ${esc(t.name)}</b>
+        <span class="muted">${board.count} 人・合約薪資合計 ${fmt.money(board.payroll)}${board.noSalary ? `・${board.noSalary} 人沒有薪資資料` : ''}</span></div><div id="tbl"></div>
+      <div class="note">模擬交易規則：交易後陣容要 13~15 人、進帳薪資不超過出帳薪資 125%。陣容由出賽紀錄推導（roster_stints），被裁球員的死薪資未計入。</div>`;
+    ui.table(document.getElementById('tbl'), [
+      pname, { key: 'pos', label: '位置', value: (r) => r.player.position },
+      { key: 'salary', label: '薪資', num: true, fmt: fmt.money }, { key: 'gp', label: '本季出賽', num: true },
+      { key: 'state', label: '狀態', value: (r) => (r.injury ? SEV[r.injury.status] || 0 : 0),
+        render: (r) => (r.injury ? `<span class="badge ${INJ_BADGE[r.injury.status] || ''}">${esc(ui.STATUS[r.injury.status] || r.injury.status)}</span> ${esc(r.injury.body_part)}` : '<span class="badge ok">健康</span>') },
+    ], { rows: board.rows, sortKey: 'salary', empty: '這天沒有這隊的陣容資料（roster_stints 沒有）' });
+  } else {
+    drawEdits(panel);
+  }
+
+  /* ========== 以下是情境修改用的小元件 ========== */
+
+  /** 改／刪的目標：真實紀錄用 base_id，情境新增的紀錄（id < 0）用 edit_id */
+  function idPayload(table, op, id) {
+    const n = Number(id);
+    return Object.assign({ action: 'saveEdit', table, op }, n < 0 ? { edit_id: -n } : { base_id: n });
+  }
+
+  function bindConfirm(scope, prefix, fn) {
+    scope.querySelectorAll(`[data-act^="${prefix}"]`).forEach((b) => { b.onclick = () => {
+      const key = b.dataset.act;
+      if (armed !== key) { arm(key); render(store); return; }
+      fn(key.slice(prefix.length));
+    }; });
+  }
+
+  function drawInjuryForm(box) {
+    const r = form.row || {};
+    const base = form.mode === 'edit' && r.injury_id > 0 ? store.baseRow('injuries', r.injury_id) : null;
+    const v = (k, d = '') => esc(r[k] !== undefined && r[k] !== null ? r[k] : d);
+    box.innerHTML = `<div class="card" style="margin-bottom:12px;display:grid;gap:10px">
+      <b>${form.mode === 'add' ? '新增傷病（只加在這個情境）' : `修改傷病：${esc(store.player(r.player_id).name)}`}</b>
+      ${base ? `<div class="muted">真實資料：${esc(base.body_part)}・${esc(ui.STATUS[base.status] || base.status)}・回報 ${esc(base.reported_date)}・回歸 ${esc(base.resolved_date || '未回歸')}</div>` : ''}
+      <div class="toolbar">
+        ${form.mode === 'add' ? `<label>球員<input id="i-player" list="dl-players" placeholder="輸入名字後從清單選" style="width:220px"></label>${playerList()}` : ''}
+        <label>回報日<input type="date" id="i-reported" value="${v('reported_date', date)}"></label>
+        <label>部位<input id="i-body" value="${v('body_part')}" placeholder="例：Left Ankle; Sprain" style="width:200px"></label>
+        <label>狀態<select id="i-status">${Object.keys(SEV).map((k) => `<option value="${k}"${(r.status || 'out') === k ? ' selected' : ''}>${esc(ui.STATUS[k])}</option>`).join('')}</select></label>
+        <label>預計回歸<input type="date" id="i-expected" value="${v('expected_return')}"></label>
+        <label>回歸日（空白 = 還沒好）<input type="date" id="i-resolved" value="${v('resolved_date')}"></label>
+        <label>備註<input id="i-note" placeholder="例：模擬賽季報銷" style="width:180px"></label>
+      </div>
+      <div class="toolbar"><button id="i-save"${dis(!canEdit, noEditWhy)}>儲存</button><button class="ghost" id="i-cancel">取消</button>
+        <span class="muted">後端會再檢查一次：球員存在、日期格式、回歸日要晚於回報日。</span></div></div>`;
+    document.getElementById('i-cancel').onclick = () => { form = null; render(store); };
+    document.getElementById('i-save').onclick = () => {
+      const g = (id) => document.getElementById(id).value.trim();
+      const fields = { reported_date: g('i-reported'), body_part: g('i-body'), status: g('i-status'), expected_return: g('i-expected'), resolved_date: g('i-resolved') };
+      if (form.mode === 'add') {
+        const pid = pidOf(g('i-player'));
+        if (!pid) { notice = { cls: 'bad', text: '球員要從下拉清單選（名字後面有 #編號）' }; render(store); return; }
+        fields.player_id = pid;
+        write({ action: 'saveEdit', table: 'injuries', op: 'add', fields, note: g('i-note') }, (d) => `已新增傷病（修改 #${d.edit_id}）：${store.player(pid).name} ${fields.body_part}`);
+      } else {
+        write(Object.assign(idPayload('injuries', 'update', r.injury_id), { fields, note: g('i-note') }), () => `已修改 ${store.player(r.player_id).name} 的傷病（只在這個情境）`);
+      }
+    };
+  }
+
+  function drawDisciplineForm(box) {
+    const pid = form.pid;
+    const games = pid ? store.playerGames(pid).filter((x) => x.game_type === type) : [];
+    box.innerHTML = `<div class="card" style="margin-bottom:12px;display:grid;gap:10px">
+      <b>新增犯規（只加在這個情境）</b>
+      <div class="toolbar">
+        <label>球員<input id="d-player" list="dl-players" value="${pid ? esc(store.player(pid).name + ' #' + pid) : ''}" placeholder="輸入名字後從清單選" style="width:220px"></label>${playerList()}
+        <label>比賽（${type === 'Regular' ? '例行賽' : '季後賽'}，他有出賽的場次）<select id="d-game" style="min-width:260px">${games.length ? games.map((x) =>
+          `<option value="${x.game_id}">${esc(x.date)} ${ui.matchup(store, x)}（${x.result} ${x.teamScore}-${x.oppScore}）</option>`).join('') : `<option value="">${pid ? '這位球員本季沒有出賽紀錄' : '先選球員'}</option>`}</select></label>
+        <label>類型<select id="d-type">${Object.entries(EVENT).map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select></label>
+        <label>備註<input id="d-note" placeholder="例：對裁判抗議" style="width:180px"></label>
+      </div>
+      <div class="toolbar"><button id="d-save"${dis(!canEdit || !games.length, games.length ? noEditWhy : '先選球員和比賽')}>儲存</button><button class="ghost" id="d-cancel">取消</button>
+        <span class="muted">日期與賽別跟著比賽；點數由類型決定（一級 1 點、二級 2 點）。存好後自動禁賽會重新推算。</span></div></div>`;
+    document.getElementById('d-cancel').onclick = () => { form = null; render(store); };
+    document.getElementById('d-player').onchange = (e) => { form.pid = pidOf(e.target.value); render(store); };
+    document.getElementById('d-save').onclick = () => {
+      const g = (id) => document.getElementById(id).value.trim();
+      const fields = { player_id: pid, game_id: Number(g('d-game')), event_type: g('d-type') };
+      write({ action: 'saveEdit', table: 'discipline', op: 'add', fields, note: g('d-note') },
+        (d) => `已新增 ${store.player(pid).name} 的${EVENT[fields.event_type]}（修改 #${d.edit_id}）`);
+    };
+  }
+
+  /** 某位球員本季的犯規事件（情境裡看到的），可撤銷／刪除 */
+  function drawEvents(box, pid) {
+    const list = store.rows('discipline_events').filter((e) => Number(e.player_id) === pid && e.game_type === type)
+      .sort((a, b) => (a.event_date < b.event_date ? -1 : 1));
+    const gm = (e) => { const g = store.game(e.game_id); return g ? `${esc(store.team(g.away_team_id).abbr)} @ ${esc(store.team(g.home_team_id).abbr)}` : '-'; };
+    box.innerHTML = `<div class="card" style="margin-bottom:12px"><b>${esc(store.player(pid).name)} 的犯規紀錄（${type === 'Regular' ? '例行賽' : '季後賽'}，${list.length} 筆）</b>
+      <div class="tablewrap" style="margin-top:8px"><table><thead><tr><th>日期</th><th>比賽</th><th>類型</th><th class="num">點數</th><th>狀態</th><th></th></tr></thead><tbody>${list.map((e) => `<tr${e.rescinded === true ? ' class="dim"' : ''}>
+        <td>${link.game(e.game_id, esc(e.event_date))}</td><td>${gm(e)}</td><td>${esc(EVENT[e.event_type] || e.event_type)}${editMark(e)}</td><td class="num">${e.points}</td>
+        <td>${e.rescinded === true ? '<span class="badge">已撤銷（不計）</span>' : '計入'}</td>
+        <td>${sid ? `<button class="ghost sm" data-rescind="${e.event_id}"${dis(!canEdit, noEditWhy)}>${e.rescinded === true ? '取消撤銷' : '撤銷'}</button> ${confirmBtn('del-ev:' + e.event_id, '刪除')}` : ''}</td></tr>`).join('')}</tbody></table></div>
+      ${sid ? '' : '<div class="muted" style="margin-top:6px">切到某個情境才能撤銷或刪除。</div>'}</div>`;
+    box.querySelectorAll('[data-rescind]').forEach((b) => { b.onclick = () => {
+      const e = list.find((x) => String(x.event_id) === b.dataset.rescind);
+      const to = e.rescinded !== true;
+      write(Object.assign(idPayload('discipline', 'update', e.event_id), { fields: { rescinded: to } }),
+        () => `${to ? '已撤銷' : '已取消撤銷'} ${e.event_date} 那次${EVENT[e.event_type]}（只在這個情境）`);
+    }; });
+    bindConfirm(box, 'del-ev:', (id) => write(idPayload('discipline', 'delete', id), () => '已在這個情境刪除這次犯規'));
+  }
+
+  /** 修改紀錄：這個情境對真實資料做了哪些修改，可逐筆還原 */
+  function drawEdits(box) {
+    const fieldsI = { reported_date: '回報日', body_part: '部位', status: '狀態', expected_return: '預計回歸', resolved_date: '回歸日' };
+    const showI = (k, v) => (k === 'status' ? ui.STATUS[v] || v : v || '（空白）');
+    const describe = (kind, e) => {
+      if (kind === 'injuries') {
+        const base = e.op === 'update' ? store.baseRow('injuries', e.base_injury_id) : null;
+        if (base) {
+          const diff = Object.keys(fieldsI).filter((k) => String(base[k] ?? '') !== String(e[k] ?? ''))
+            .map((k) => `${fieldsI[k]}：${esc(showI(k, base[k]))} → <b>${esc(showI(k, e[k]))}</b>`);
+          return diff.join('；') || '（內容沒變）';
+        }
+        return `${esc(e.body_part)}・${esc(ui.STATUS[e.status] || e.status)}・回報 ${esc(e.reported_date)}${e.resolved_date ? `・回歸 ${esc(e.resolved_date)}` : ''}`;
+      }
+      const what = `${esc(e.event_date)} ${esc(EVENT[e.event_type] || e.event_type)}`;
+      if (e.op === 'update') {
+        const base = store.baseRow('discipline', e.base_event_id);
+        return base && base.rescinded !== e.rescinded ? `${what}：<b>${e.rescinded === true ? '標成撤銷' : '取消撤銷'}</b>` : what;
+      }
+      return what;
+    };
+    const table = (kind, rows, label) => `<h2 style="margin-top:14px">${label} <span class="muted">${rows.length} 筆</span></h2>${rows.length ? `<div class="tablewrap"><table>
+      <thead><tr><th>#</th><th>動作</th><th>球員</th><th>內容</th><th>備註</th><th>時間</th><th></th></tr></thead><tbody>${rows.slice().sort((a, b) => b.edit_id - a.edit_id).map((e) => `<tr>
+        <td>${e.edit_id}</td><td><span class="badge ${OP[e.op][1]}">${OP[e.op][0]}</span></td><td>${link.player(store, e.player_id)}</td>
+        <td>${describe(kind, e)}</td><td>${esc(e.note || '')}</td><td class="muted">${esc(String(e.created_at || '').slice(0, 16))}</td>
+        <td>${confirmBtn(`rev:${kind}:${e.edit_id}`, '還原')}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">沒有修改</div>'}`;
+    box.innerHTML = `<div class="note" style="margin-top:0">還原 = 刪掉這筆修改：改過或刪掉的真實紀錄回到原樣；情境新增的紀錄整筆消失。</div>
+      ${table('injuries', store.edits.injuries, '傷病')}${table('discipline', store.edits.discipline, '犯規')}`;
+    bindConfirm(box, 'rev:', (rest) => {
+      const [kind, id] = rest.split(':');
+      write({ action: 'revertEdit', table: kind === 'injuries' ? 'injuries' : 'discipline', edit_id: Number(id) }, (d) => `已還原修改 #${d.edit_id}`);
+    });
+  }
+}
+
+ui.boot({
+  sandbox: false, // 這頁自己選情境
+  active: 'status',
+  tables: ['teams', 'players', 'games', 'player_game_stats'],
+  optional: ['roster_stints', 'contracts', 'injuries', 'suspensions', 'discipline_events', 'seasons', 'scenarios', ...EDIT_TABLES, 'scenario_players', 'scenario_rosters'],
+  render,
+});
+</script>
+</body>
+</html>

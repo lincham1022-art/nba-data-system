@@ -12,3 +12,7 @@ __pycache__/
 .DS_Store
 Thumbs.db
 ~$*.xlsx
+
+# 本機設定與執行紀錄（update.py）
+importer/local_settings.json
+importer/logs/

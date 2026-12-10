@@ -130,6 +130,9 @@ async function gasPost(payload) {
   if (!url) throw new Error('先填 Apps Script 網址');
   const t0 = performance.now();
   // text/plain 是「簡單請求」，瀏覽器不送 OPTIONS 預檢 -> Apps Script 才收得到
+  let writeKey = '';
+  try { writeKey = localStorage.getItem('nba.writeKey') || ''; } catch (e) {}
+  if (writeKey && payload.writeKey === undefined) payload = Object.assign({}, payload, { writeKey }); // 寫入密碼（主網站「設定」填的）
   const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(payload), redirect: 'follow' });
   const data = await res.json();
   data._clientMs = Math.round(performance.now() - t0);

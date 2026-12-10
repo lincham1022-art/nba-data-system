@@ -1,0 +1,294 @@
+/*
+ * NBA 資料整理系統 - 共用畫面工具（導覽列、設定、讀取狀態、可排序表格、格式）
+ * 要先載入 datastore.js
+ * 設定存在 localStorage（nba.gasUrl / nba.writeKey / nba.sheetId / nba.apiKey / nba.season），跟 api_test.html 共用
+ * 公開網站：SITE.gasUrl 寫死 Apps Script 網址 -> 訪客不用設定就能看；資料由 Apps Script 代讀，網頁上沒有 API 金鑰
+ */
+(function () {
+  'use strict';
+  const NBA = window.NBA = window.NBA || {};
+
+  /* ---------- 設定 ---------- */
+  // 網站預設值：部署 Apps Script 後把 /exec 網址貼在這裡（這不是密碼，公開沒關係；寫入另外要「寫入密碼」）
+  const SITE = {
+    gasUrl: 'https://script.google.com/macros/s/AKfycbxb2t_VSDrFwpxWpGhf4XWoH5tVKkk01hUAi1iTmsUd8eMqU2At9klgaoDgp3w3fp6evg/exec',
+  };
+  const CFG = [
+    ['gasUrl', 'Apps Script 網址（讀取與寫入）', SITE.gasUrl || 'https://script.google.com/macros/s/…/exec'],
+    ['writeKey', '寫入密碼（模擬交易、沙盒修改才需要）', 'Apps Script 指令碼屬性 WRITE_KEY'],
+    ['sheetId', '試算表 ID（選填，本機直接讀才要）', '網址 /d/ 與 /edit 之間'],
+    ['apiKey', 'Google API 金鑰（選填，本機直接讀才要）', 'AIza…'],
+    ['season', '球季', NBA.DEFAULT_SEASON],
+  ];
+  const ls = {
+    get: (k) => { try { return localStorage.getItem('nba.' + k) || ''; } catch (e) { return ''; } },
+    set: (k, v) => { try { localStorage.setItem('nba.' + k, v); } catch (e) { /* 無痕模式 */ } },
+  };
+  function config() {
+    const c = {};
+    CFG.forEach(([k]) => { c[k] = ls.get(k).trim(); });
+    c.gasUrl = c.gasUrl || SITE.gasUrl;
+    c.season = c.season || NBA.DEFAULT_SEASON;
+    return c;
+  }
+
+  /* ---------- 格式 ---------- */
+  const esc = (v) => String(v === null || v === undefined ? '' : v)
+    .replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const isNil = (v) => v === null || v === undefined || v === '' || (typeof v === 'number' && isNaN(v));
+  const fmt = {
+    n0: (v) => (isNil(v) ? '-' : Math.round(v).toLocaleString()),
+    n1: (v) => (isNil(v) ? '-' : Number(v).toFixed(1)),
+    pct: (v) => (isNil(v) ? '-' : (v * 100).toFixed(1) + '%'),
+    signed: (v) => (isNil(v) ? '-' : (v > 0 ? '+' : '') + (Number.isInteger(v) ? v : Number(v).toFixed(1))),
+    money: (v) => (isNil(v) ? '-' : '$' + Math.round(v).toLocaleString()),
+    ma: (m, a) => `${m ?? 0}-${a ?? 0}`,
+    date: (d) => (d ? String(d).slice(0, 10) : '-'),
+    weekday: (d) => (d ? '日一二三四五六'[new Date(d + 'T00:00:00').getDay()] : ''),
+  };
+  const age = (birth, ref) => {
+    if (!birth) return null;
+    const b = new Date(birth + 'T00:00:00'), r = ref ? new Date(ref + 'T00:00:00') : new Date();
+    let a = r.getFullYear() - b.getFullYear();
+    if (r.getMonth() < b.getMonth() || (r.getMonth() === b.getMonth() && r.getDate() < b.getDate())) a--;
+    return a;
+  };
+  const GAME_TYPE = { Regular: '例行賽', Playoffs: '季後賽' };
+  const STATUS = { out: '缺陣', doubtful: '可能缺陣', questionable: '出賽成疑', probable: '可能出賽', available: '可出賽' };
+
+  /* ---------- 連結 ---------- */
+  const link = {
+    player: (store, pid) => `<a href="player.html?id=${encodeURIComponent(pid)}">${esc(store.player(pid).name)}</a>`,
+    team: (t, text) => (t && t.id ? `<a href="team.html?team=${encodeURIComponent(t.id)}">${text === undefined ? esc(t.abbr) : text}</a>` : esc(text || '-')),
+    game: (gid, text) => `<a href="game.html?id=${encodeURIComponent(gid)}">${text}</a>`,
+    day: (date, text) => `<a href="daily.html?date=${encodeURIComponent(date)}">${text || esc(date)}</a>`,
+  };
+  /** 「LAL vs BOS」/「LAL @ BOS」 */
+  const matchup = (store, r) => `${esc(store.team(r.team_id).abbr)} ${r.home ? 'vs' : '@'} ${esc(store.team(r.opp_id).abbr)}`;
+  /** 「32 分 10 籃板 8 助攻」 */
+  function statLine(r) {
+    const parts = [`${r.pts} 分`, `${r.reb} 籃板`, `${r.ast} 助攻`];
+    if (r.stl >= 3) parts.push(`${r.stl} 抄截`);
+    if (r.blk >= 3) parts.push(`${r.blk} 阻攻`);
+    return parts.join(' ');
+  }
+  const shooting = (r) => `投 ${fmt.ma(r.fgm, r.fga)}・三分 ${fmt.ma(r.fg3m, r.fg3a)}・罰 ${fmt.ma(r.ftm, r.fta)}`;
+
+  /* ---------- 網址參數 ---------- */
+  const param = (k) => new URLSearchParams(location.search).get(k) || '';
+  let rerender = null;
+  /** 換參數不重新整理頁面（上一頁可回去） */
+  function go(params, replace, clean) {
+    const q = new URLSearchParams(clean ? '' : location.search); // clean：清掉其他參數（例如從總覽篩選跳到單一球員）
+    Object.entries(params).forEach(([k, v]) => (v === '' || v === null || v === undefined ? q.delete(k) : q.set(k, v)));
+    history[replace ? 'replaceState' : 'pushState'](null, '', '?' + q.toString());
+    if (rerender) rerender();
+    if (!replace) window.scrollTo(0, 0);
+  }
+  window.addEventListener('popstate', () => rerender && rerender());
+
+  /* ---------- 可排序表格 ---------- */
+  /**
+   * columns: [{ key, label, num, value(r), render(r), fmt(v), title, sort:false }]
+   * opts: { rows, sortKey, sortDir, limit, empty, foot (HTML), rowClass(r) }
+   */
+  function table(container, columns, opts) {
+    const state = { key: opts.sortKey || null, dir: opts.sortDir || 'desc' };
+    const val = (c) => c.value || ((r) => r[c.key]);
+    function draw() {
+      let list = opts.rows.slice();
+      const col = columns.find((c) => c.key === state.key);
+      if (col) {
+        const f = val(col), mul = state.dir === 'asc' ? 1 : -1;
+        list.sort((a, b) => {
+          const va = f(a), vb = f(b), na = isNil(va), nb = isNil(vb);
+          if (na || nb) return na - nb; // 空值永遠在最後
+          return (va < vb ? -1 : va > vb ? 1 : 0) * mul;
+        });
+      }
+      if (opts.limit) list = list.slice(0, opts.limit);
+      if (!opts.rows.length) { container.innerHTML = `<div class="empty">${opts.empty || '沒有資料'}</div>`; return; }
+      const th = columns.map((c) => {
+        const cls = [c.num ? 'num' : '', c.sort === false ? '' : 'sortable', state.key === c.key ? state.dir : ''].join(' ');
+        return `<th data-k="${esc(c.key)}" class="${cls}"${c.title ? ` title="${esc(c.title)}"` : ''}>${esc(c.label)}</th>`;
+      }).join('');
+      const body = list.map((r) => `<tr${opts.rowClass ? ` class="${opts.rowClass(r)}"` : ''}>${columns.map((c) => {
+        const v = val(c)(r);
+        const html = c.render ? c.render(r) : c.fmt ? esc(c.fmt(v)) : esc(isNil(v) ? '-' : v);
+        return `<td class="${c.num ? 'num' : ''}">${html}</td>`;
+      }).join('')}</tr>`).join('');
+      container.innerHTML = `<div class="tablewrap"><table><thead><tr>${th}</tr></thead><tbody>${body}</tbody>${opts.foot ? `<tfoot>${opts.foot}</tfoot>` : ''}</table></div>`;
+      container.querySelectorAll('th.sortable').forEach((h) => h.addEventListener('click', () => {
+        const k = h.dataset.k, c = columns.find((x) => x.key === k);
+        state.dir = state.key === k ? (state.dir === 'asc' ? 'desc' : 'asc') : (c.num ? 'desc' : 'asc');
+        state.key = k;
+        draw();
+      }));
+    }
+    draw();
+  }
+
+  /* ---------- 全站沙盒（F5）：選了情境，各頁看到的就是「真實資料 + 這個情境的修改」 ---------- */
+  // 沙盒用到的表（都在 VOLATILE：每次重讀、不進快取）
+  const SANDBOX_TABLES = ['scenarios', 'scenario_rosters', 'scenario_players', 'scenario_contracts', 'scenario_ratings', 'scenario_injuries', 'scenario_discipline'];
+  const sandboxId = () => Number(ls.get('scenario')) || 0;
+  function setSandbox(sid) { ls.set('scenario', sid ? String(sid) : ''); }
+  /** 'yyyy-mm-dd' -> 球季（9 月以後算下一季的開頭） */
+  function seasonOfDate(d) {
+    const y = Number(String(d).slice(0, 4)), m = Number(String(d).slice(5, 7));
+    const st = m >= 9 ? y : y - 1;
+    return `${st}-${String((st + 1) % 100).padStart(2, '0')}`;
+  }
+  /** 套用全站沙盒；情境不存在或不是這一季 -> 不套用（回傳原因） */
+  function applySandbox(store) {
+    const sid = sandboxId();
+    if (!sid) return null;
+    const sc = store.rows('scenarios').find((r) => Number(r.scenario_id) === sid);
+    if (!sc) { setSandbox(0); return { off: '情境已不存在，回到真實資料' }; }
+    const season = seasonOfDate(sc.base_date);
+    if (season !== store.season) return { off: `沙盒「${sc.name}」是 ${season} 的情境，這一季顯示真實資料`, sc };
+    store.useScenario(sid);
+    return { sc };
+  }
+  function sandboxBar(info, page) {
+    const old = document.getElementById('sandbox-bar');
+    if (old) old.remove();
+    if (!info) return;
+    const div = document.createElement('div');
+    div.id = 'sandbox-bar';
+    div.className = 'sandbox-bar' + (info.off ? ' off' : '');
+    div.innerHTML = info.off ? `${esc(info.off)}　<button class="ghost sm" data-ui="sb-exit">離開沙盒</button>`
+      : `<b>沙盒模式</b>　${esc(info.sc.name)}（#${Number(info.sc.scenario_id)}）・看到的是修改後的資料，真實資料沒動
+        ${page === 'edit' ? '' : '<a href="edit.html">修改球員 →</a>'}<button class="ghost sm" data-ui="sb-exit">回到真實資料</button>`;
+    const st = document.getElementById('status');
+    st.parentNode.insertBefore(div, st);
+    div.querySelector('[data-ui=sb-exit]').addEventListener('click', () => { setSandbox(0); location.reload(); });
+  }
+
+  /* ---------- 導覽列與設定 ---------- */
+  function seasonOptions(cur) {
+    const list = (NBA.SEASONS || [NBA.DEFAULT_SEASON]).slice();
+    if (cur && !list.includes(cur)) list.unshift(cur);
+    return list.map((s) => `<option value="${esc(s)}"${s === cur ? ' selected' : ''}>${esc(s)}${s === NBA.DEFAULT_SEASON ? '（進行中）' : ''}</option>`).join('');
+  }
+
+  function mountHeader(active) {
+    const pages = [['daily', 'daily.html', '每日最佳'], ['standings', 'standings.html', '戰績'], ['team', 'team.html', '球隊'], ['mvp', 'mvp.html', 'MVP'], ['player', 'player.html', '球員'], ['compare', 'compare.html', '比較'], ['status', 'status.html', '狀態看板'], ['coach', 'coach.html', '教練團'], ['salary', 'salary.html', '薪資空間'], ['trade', 'trade.html', '模擬交易'], ['db', 'db.html', '資料庫'], ['query', 'query.html', '查詢']];
+    const h = document.createElement('header');
+    h.className = 'topbar';
+    h.innerHTML = `<div class="wrap">
+      <a class="brand" href="daily.html">NBA 資料整理系統</a>
+      <nav>${pages.map(([k, href, t]) => `<a href="${href}"${k === active ? ' class="on"' : ''}>${t}</a>`).join('')}</nav>
+      <div class="tools"><a class="sandbox-btn${sandboxId() ? ' on' : ''}${active === 'edit' ? ' cur' : ''}" href="edit.html" title="2K 式球員修改：開沙盒改資料，不動真實資料">${sandboxId() ? '沙盒中' : '沙盒'}</a>
+        <select class="season-pick" data-ui="season" title="切換球季">${seasonOptions(config().season)}</select>
+        <button class="ghost sm" data-ui="refresh" title="不用快取，重新從試算表讀">重新抓資料</button>
+        <button class="ghost sm" data-ui="settings">設定</button></div></div>`;
+    document.body.prepend(h);
+    h.querySelector('[data-ui=settings]').addEventListener('click', () => toggleSettings());
+    h.querySelector('[data-ui=season]').addEventListener('change', (e) => {
+      ls.set('season', e.target.value);
+      // 換季：網址上的日期、情境等參數屬於舊球季，清掉
+      location.href = location.pathname;
+    });
+    h.querySelector('[data-ui=refresh]').addEventListener('click', () => {
+      try { sessionStorage.setItem('nba.fresh', '1'); } catch (e) { /* 忽略 */ }
+      location.reload();
+    });
+  }
+
+  function toggleSettings(force) {
+    const main = document.querySelector('main');
+    let s = document.getElementById('settings');
+    if (s && !force) { s.remove(); return; }
+    if (s) return;
+    const c = config();
+    s = document.createElement('section');
+    s.id = 'settings';
+    s.className = 'settings';
+    s.innerHTML = `<h2>設定（存在這個瀏覽器，跟測試頁共用）</h2><div class="row">${CFG.map(([k, label, ph]) =>
+      `<label>${esc(label)}<input data-k="${k}" value="${esc(ls.get(k))}" placeholder="${esc(ph)}"${k === 'writeKey' ? ' type="password" autocomplete="off"' : ''}></label>`).join('')}</div>
+      <div class="muted" style="margin-top:6px">一般只要 Apps Script 網址（網站已內建的話可以留白）。試算表 ID + API 金鑰兩個都填時改成瀏覽器直接讀（較快），試算表要開「知道連結的任何人可檢視」</div>
+      <div class="btns"><button data-ui="save">儲存並重新讀取</button><button class="ghost" data-ui="clear">清除快取</button></div>`;
+    main.prepend(s);
+    s.querySelector('[data-ui=save]').addEventListener('click', () => {
+      s.querySelectorAll('input[data-k]').forEach((i) => ls.set(i.dataset.k, i.value.trim()));
+      location.reload();
+    });
+    s.querySelector('[data-ui=clear]').addEventListener('click', async (e) => {
+      const st = new NBA.DataStore({});
+      await st.clearCache().catch(() => {});
+      e.target.textContent = '已清除';
+    });
+  }
+
+  function setStatus(msg, bad) {
+    const el = document.getElementById('status');
+    if (!el) return;
+    el.className = 'status' + (bad ? ' bad' : '');
+    el.textContent = msg;
+  }
+
+  /**
+   * 每頁進入點：導覽列 -> 檢查設定 -> Data Store 讀表 -> render(store)
+   * @param {object} o { active, tables, optional, render(store) }
+   */
+  async function boot(o) {
+    mountHeader(o.active);
+    const c = config();
+    if (!c.gasUrl && !(c.sheetId && c.apiKey)) {
+      toggleSettings(true);
+      setStatus('先填 Apps Script 網址');
+      return;
+    }
+    let fresh = false;
+    try { fresh = sessionStorage.getItem('nba.fresh') === '1'; sessionStorage.removeItem('nba.fresh'); } catch (e) { /* 忽略 */ }
+    const names = { teams: '球隊', players: '球員', games: '比賽', player_game_stats: '逐場數據' };
+    // 全站沙盒：sandbox: false 的頁（資料庫、查詢、模擬交易、狀態看板、薪資）顯示真實資料或自己選情境
+    const useSb = o.sandbox !== false && sandboxId() > 0;
+    const optional = (o.optional || []).concat(useSb ? SANDBOX_TABLES.filter((t) => !(o.tables || []).includes(t) && !(o.optional || []).includes(t)) : []);
+    let booted = false; // 第一次讀完之後，換頁內的重新讀取（例如模擬交易寫入後）不要再蓋掉狀態列
+    const store = new NBA.DataStore({
+      sheetId: c.sheetId, apiKey: c.apiKey, gasUrl: c.gasUrl, season: c.season,
+      onProgress: (p) => !booted && setStatus(`讀取 ${names[p.table] || p.table}… ${p.total > 1 ? `${p.done}/${p.total} 批` : ''}`),
+      log: (m) => console.log('[DataStore]', m),
+    });
+    const t0 = performance.now();
+    try {
+      await store.load(o.tables, { optional, fresh });
+    } catch (e) {
+      console.error(e);
+      setStatus('讀取失敗：' + e.message, true);
+      return;
+    }
+    const src = Object.values(store.sources);
+    const n = (s) => src.filter((x) => x === s).length;
+    setStatus(`${c.season}｜${Math.round(performance.now() - t0)} ms｜快取 ${n('cache')} 張、網路 ${n('network')} 張${n('stale-cache') ? `、離線舊快取 ${n('stale-cache')} 張` : ''}｜${store.client.requests} 次請求`);
+    booted = true;
+    if (useSb) sandboxBar(applySandbox(store), o.active);
+    NBA.store = store; // 方便在 Console 查資料
+    rerender = () => {
+      try { o.render(store); } catch (e) { console.error(e); setStatus('畫面產生失敗：' + e.message, true); }
+    };
+    rerender();
+  }
+
+  /*
+   * 球隊代表色（頭像底色用；只是顏色，不放任何標誌）
+   * 沒列到的隊用灰色
+   */
+  const TEAM_COLOR = {
+    ATL: '#c8102e', BOS: '#007a33', BKN: '#222222', CHA: '#1d8cab', CHI: '#ce1141', CLE: '#860038', DAL: '#0064b1', DEN: '#0e2240',
+    DET: '#c8102e', GSW: '#1d428a', HOU: '#ce1141', IND: '#002d62', LAC: '#1d428a', LAL: '#552583', MEM: '#5d76a9', MIA: '#98002e',
+    MIL: '#00471b', MIN: '#0c2340', NOP: '#0c2340', NYK: '#006bb6', OKC: '#007ac1', ORL: '#0077c0', PHI: '#006bb6', PHX: '#1d1160',
+    POR: '#e03a3e', SAC: '#5a2d81', SAS: '#55585a', TOR: '#ce1141', UTA: '#002b5c', WAS: '#002b5c',
+  };
+  const teamColor = (t) => TEAM_COLOR[t && t.abbr] || '#6b7280';
+  /** 頭像：名字縮寫 + 球隊色（不用真實照片） */
+  function avatar(name, team, size = 36) {
+    const w = String(name || '?').replace(/[^\p{L}\s'-]/gu, '').trim().split(/\s+/).filter(Boolean);
+    const ini = ((w[0] || '?')[0] + (w.length > 1 ? w[w.length - 1][0] : '')).toUpperCase();
+    return `<span class="avatar" style="width:${size}px;height:${size}px;font-size:${Math.round(size * 0.38)}px;background:${teamColor(team)}" aria-hidden="true">${esc(ini)}</span>`;
+  }
+
+  NBA.ui = { avatar, teamColor, TEAM_COLOR, sandboxId, setSandbox, applySandbox, sandboxBar, seasonOfDate, SANDBOX_TABLES, boot, config, esc, fmt, age, link, matchup, statLine, shooting, param, go, table, setStatus, GAME_TYPE, STATUS, isNil };
+})();

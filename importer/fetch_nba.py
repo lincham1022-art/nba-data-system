@@ -8,6 +8,7 @@
   python fetch_nba.py --season 2025-26 --draft --no-detail # 該季結束後的選秀結果（draft_picks 用，1 次請求）
   python fetch_nba.py --season 2025-26 --rosters --birthdates --no-detail  # 30 隊名單 + 名單上新球員的個人資料
   python fetch_nba.py --season 2025-26 --birthdates   # 另外逐人抓個人資料：生日、身高、體重、位置、國籍（約 600 次請求，10 到 15 分鐘）
+  python fetch_nba.py --season 2026-27 --refresh --pbp --rosters --birthdates   # 每日更新：重抓整季清單，只補新比賽的明細
 
 請求數 - 整季 3 次（球員單場、球隊單場、球員名單）+ 明細每場 2 次（約 2600 次，一季約 1 小時）
 每次請求後 sleep，已抓過的檔案不會重抓，被擋 IP 就停一陣子再跑同一行指令
@@ -37,12 +38,19 @@ SEASON_TYPES = {"Regular": "Regular Season", "Playoffs": "Playoffs"}
 def cached(path: Path, fn, sleep: float, retries: int = 3):
     """有快取就讀檔，沒有就呼叫 API 存檔。失敗會退避重試。"""
     if path.exists():
-        return json.loads(path.read_text(encoding="utf-8"))
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            # 快取檔壞掉（上次寫到一半被中斷、雲端同步、防毒軟體等）-> 刪掉重抓
+            print(f"  ! 快取檔壞掉，重抓：{path.relative_to(RAW)}", flush=True)
+            path.unlink()
     path.parent.mkdir(parents=True, exist_ok=True)
     for attempt in range(1, retries + 1):
         try:
             data = fn()
-            path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+            tmp = path.with_suffix(".tmp")  # 先寫暫存檔再改名：中途關掉不會留下寫一半的檔案
+            tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+            tmp.replace(path)
             time.sleep(sleep + random.uniform(0, sleep / 2))
             return data
         except (AttributeError, TypeError, KeyError) as e:
@@ -74,10 +82,26 @@ def main():
     ap.add_argument("--pbp", action="store_true", help="逐回合紀錄（只存犯規與驅逐）")
     ap.add_argument("--draft", action="store_true", help="球季結束後的選秀結果")
     ap.add_argument("--rosters", action="store_true", help="30 隊名單（含整季沒出賽的人，30 次請求）")
+    ap.add_argument("--refresh", action="store_true",
+                    help="進行中的賽季：刪掉整季清單（gamelog、名單）重抓，已抓過的單場明細不重抓")
     ap.add_argument("--sleep", type=float, default=0.8)
     a = ap.parse_args()
 
     base = RAW / a.season
+    if a.refresh:
+        old = list(base.glob("gamelog_*.json")) + [base / "playerindex.json"]
+        if a.rosters and (base / "roster").exists():
+            old += list((base / "roster").glob("*.json"))
+        # 比賽進行中抓到、內容不完整（{}）的單場明細也重抓
+        for sub in ("summary", "box", "pbp"):
+            if (base / sub).exists():
+                old += [p for p in (base / sub).glob("*.json") if p.stat().st_size <= 2]
+        n = 0
+        for p in old:
+            if p.exists():
+                p.unlink()
+                n += 1
+        print(f"[{a.season}] --refresh：刪掉 {n} 個舊清單檔，重新抓")
     for t in a.types.split(","):
         st = SEASON_TYPES[t]
         print(f"[{a.season} {t}] 球員單場 / 球隊單場")

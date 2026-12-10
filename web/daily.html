@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>每日最佳 - NBA 資料整理系統</title>
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<main>
+  <div id="status" class="status">讀取中…</div>
+  <div id="content"></div>
+</main>
+<script src="js/datastore.js"></script>
+<script src="js/ui.js"></script>
+<script>
+const { ui } = NBA;
+const { esc, fmt, link } = ui;
+
+function render(store) {
+  const el = document.getElementById('content');
+  const dates = store.gameDates();
+  if (!dates.length) { el.innerHTML = '<section class="empty">games 表沒有這一季的比賽</section>'; return; }
+
+  const asked = ui.param('date');
+  const date = dates.includes(asked) ? asked : store.nearestDate(asked);
+  if (asked && asked !== date) history.replaceState(null, '', '?date=' + date); // 網址改成實際顯示的日期，不重畫
+  const games = store.gamesOn(date);
+  const leaders = store.dailyLeaders(date);
+  const best = store.dayPerformances(date);
+  const i = dates.indexOf(date);
+
+  const gameCard = (g) => {
+    const away = store.team(g.away_team_id), home = store.team(g.home_team_id);
+    const aw = Number(g.away_score) > Number(g.home_score);
+    const ot = Number(g.home_ot) > 0 || Number(g.away_ot) > 0;
+    return `<a class="game-card" href="game.html?id=${g.game_id}">
+      <div class="line ${aw ? 'win' : 'lose'}"><span>${esc(away.abbr)} <span class="muted">${esc(away.name)}</span></span><span>${g.away_score}</span></div>
+      <div class="line ${aw ? 'lose' : 'win'}"><span>${esc(home.abbr)} <span class="muted">${esc(home.name)}</span></span><span>${g.home_score}</span></div>
+      <div class="tags">${g.game_type === 'Playoffs' ? '<span class="badge po">季後賽</span> ' : ''}${ot ? '<span class="badge">延長賽</span>' : ''}</div></a>`;
+  };
+
+  const top3 = best.slice().sort((a, b) => b.gmsc - a.gmsc).slice(0, 3);
+  const star = (r, n) => `<div class="star">
+      <div class="rank">第 ${n} 名・Game Score ${fmt.n1(r.gmsc)}</div>
+      <div class="name">${link.player(store, r.player_id)}</div>
+      <div class="sub">${ui.matchup(store, r)}・${link.game(r.game_id, `${r.result} ${r.teamScore}-${r.oppScore}`)}</div>
+      <div class="big">${esc(ui.statLine(r))}</div>
+      <div class="sub">${esc(ui.shooting(r))}・${fmt.n1(r.minutes)} 分鐘・+/- ${fmt.signed(r.plus_minus)}</div></div>`;
+
+  const LEAD = [['pts', '得分'], ['reb', '籃板'], ['ast', '助攻'], ['stl', '抄截'], ['blk', '阻攻'], ['fg3m', '三分命中']];
+  const leaderCard = ([k, label]) => {
+    const r = leaders[k];
+    if (!r) return '';
+    return `<div class="leader"><div class="k">${label}</div><div class="v">${r[k]}</div>
+      <div>${link.player(store, r.player_id)}</div><div class="muted">${ui.matchup(store, r)}</div></div>`;
+  };
+
+  el.innerHTML = `
+    <section>
+      <div class="daybar">
+        <h1>每日最佳</h1>
+        <button class="ghost sm" id="prev" ${i <= 0 ? 'disabled' : ''}>‹ 前一個比賽日</button>
+        <input type="date" id="pick" value="${date}" min="${dates[0]}" max="${dates[dates.length - 1]}">
+        <button class="ghost sm" id="next" ${i >= dates.length - 1 ? 'disabled' : ''}>後一個比賽日 ›</button>
+        <button class="ghost sm" id="latest">最新</button>
+        <a class="btnlink" href="weekly.html">看每週最佳</a>
+        <span class="muted">${date}（${fmt.weekday(date)}）${games.length} 場比賽${asked && asked !== date ? `｜${esc(asked)} 沒有比賽，改顯示最接近的比賽日` : ''}</span>
+      </div>
+    </section>
+    <section><h2>比賽結果</h2><div class="games-grid">${games.map(gameCard).join('')}</div></section>
+    <section><h2>今日之星</h2><div class="stars">${top3.map((r, n) => star(r, n + 1)).join('')}</div></section>
+    <section><h2>各項最佳</h2><div class="leaders">${LEAD.map(leaderCard).join('')}</div></section>
+    <section><h2>表現排行</h2><div id="rank"></div>
+      <div class="muted" style="margin-top:8px">Game Score（John Hollinger）= 得分 + 0.4×投進 − 0.7×出手 − 0.4×(罰球出手 − 罰進) + 0.7×進攻籃板 + 0.3×防守籃板 + 抄截 + 0.7×助攻 + 0.7×阻攻 − 0.4×犯規 − 失誤。點欄名可排序。</div>
+    </section>`;
+
+  ui.table(document.getElementById('rank'), [
+    { key: 'name', label: '球員', value: (r) => store.player(r.player_id).name, render: (r) => link.player(store, r.player_id) },
+    { key: 'matchup', label: '對戰', value: (r) => store.team(r.team_id).abbr, render: (r) => ui.matchup(store, r) },
+    { key: 'result', label: '結果', render: (r) => link.game(r.game_id, `${r.result} ${r.teamScore}-${r.oppScore}`) },
+    { key: 'minutes', label: 'MIN', num: true, fmt: fmt.n1 },
+    { key: 'pts', label: 'PTS', num: true }, { key: 'reb', label: 'REB', num: true }, { key: 'ast', label: 'AST', num: true },
+    { key: 'stl', label: 'STL', num: true }, { key: 'blk', label: 'BLK', num: true }, { key: 'tov', label: 'TOV', num: true },
+    { key: 'fg', label: 'FG', num: true, value: (r) => r.fgm, render: (r) => fmt.ma(r.fgm, r.fga) },
+    { key: 'fg3', label: '3P', num: true, value: (r) => r.fg3m, render: (r) => fmt.ma(r.fg3m, r.fg3a) },
+    { key: 'ft', label: 'FT', num: true, value: (r) => r.ftm, render: (r) => fmt.ma(r.ftm, r.fta) },
+    { key: 'plus_minus', label: '+/-', num: true, fmt: fmt.signed },
+    { key: 'gmsc', label: 'GmSc', num: true, fmt: fmt.n1, title: 'Game Score' },
+  ], { rows: best, sortKey: 'gmsc', limit: 30 });
+
+  document.getElementById('prev').onclick = () => ui.go({ date: dates[i - 1] });
+  document.getElementById('next').onclick = () => ui.go({ date: dates[i + 1] });
+  document.getElementById('latest').onclick = () => ui.go({ date: dates[dates.length - 1] });
+  document.getElementById('pick').onchange = (e) => e.target.value && ui.go({ date: e.target.value });
+}
+
+ui.boot({ active: 'daily', tables: ['teams', 'players', 'games', 'player_game_stats'], render });
+</script>
+</body>
+</html>

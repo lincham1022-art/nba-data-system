@@ -6,6 +6,7 @@
   py fetch_web.py --season 2025-26 --only bbref    # 只抓 Basketball-Reference（薪資 30 頁 + 進階數據 1 頁，約 3 分鐘）
   py fetch_web.py --season 2025-26 --only injury_report --limit 1   # NBA 官方傷病報告 PDF，先抓 1 天測試
   py fetch_web.py --season 2025-26 --only injury_report             # 整季（約 170 個比賽日）
+  py fetch_web.py --season 2026-27 --refresh       # 進行中的賽季：進階數據每次重抓、各隊薪資超過 7 天才重抓
 
 來源
   Basketball-Reference - 各隊薪資 /teams/<隊>/<年>.html、進階數據 /leagues/NBA_<年>_advanced.html
@@ -49,6 +50,19 @@ def get(url: str, path: Path, sleep: float, retries: int = 3) -> str:
             print(f"  ! {path.name} 第 {attempt} 次失敗：{e}；{wait} 秒後重試")
             time.sleep(wait)
     raise SystemExit(f"連續失敗，先停下。稍後重跑同一行會從 {path.name} 續抓。")
+
+
+def refresh_bbref(season: str, days: int = 7):
+    """進行中的賽季：刪掉舊的網頁快取，下面 fetch_bbref 會重抓"""
+    year = int(season[:4]) + 1
+    old = [RAW / f"bbref_advanced_{year}.html"]
+    old += [p for p in RAW.glob(f"bbref_team_*_{year}.html") if time.time() - p.stat().st_mtime > days * 86400]
+    n = 0
+    for p in old:
+        if p.exists():
+            p.unlink()
+            n += 1
+    print(f"[bbref] --refresh：重抓 {n} 頁（進階數據每次、各隊薪資超過 {days} 天）")
 
 
 def fetch_bbref(season: str):
@@ -130,7 +144,10 @@ def main():
     ap.add_argument("--season", required=True)
     ap.add_argument("--only", choices=["bbref", "injuries", "injury_report"])
     ap.add_argument("--limit", type=int, default=0, help="injury_report 只抓前幾天（測試用）")
+    ap.add_argument("--refresh", action="store_true", help="進行中的賽季：重抓會變動的網頁")
     a = ap.parse_args()
+    if a.refresh and a.only in (None, "bbref"):
+        refresh_bbref(a.season)
     if a.only == "injury_report":
         fetch_injury_reports(a.season, a.limit)
         return

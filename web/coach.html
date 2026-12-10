@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>教練團 - NBA 資料整理系統</title>
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<main>
+  <div id="status" class="status">讀取中…</div>
+  <div id="content" style="display:grid;gap:16px"></div>
+</main>
+<script src="js/datastore.js"></script>
+<script src="js/ui.js"></script>
+<script>
+const { ui } = NBA;
+const { esc, fmt } = ui;
+
+/* 官方職稱 -> 中文（沒列到的照原文顯示） */
+const ROLE = {
+  'Head Coach': '總教練',
+  'Interim Head Coach': '代理總教練',
+  'Associate Head Coach': '副總教練',
+  'Lead Assistant Coach': '首席助理教練',
+  'Assistant Coach': '助理教練',
+  'Assistant Coach for Player Development': '球員發展助理教練',
+  'Trainer': '防護員',
+  'Assistant Trainer': '助理防護員',
+  'Strength and Conditioning Coach': '體能教練',
+};
+const role = (r) => ROLE[r] || r;
+const CONF = { East: '東區', West: '西區' };
+const TABS = [['team', '球隊'], ['league', '全聯盟總教練']];
+const record = (w, l) => (w === null || w === undefined ? '-' : `${w}-${l}`);
+
+function headCard(h, i, n) {
+  const order = n > 1 ? `<span class="badge ${i === n - 1 ? 'ok' : ''}">${i === n - 1 ? '季末執教' : `第 ${i + 1} 任`}</span>` : '';
+  return `<div class="coach-card">
+    <div class="who"><div class="nm">${esc(h.name)}</div>${order}${h.role && h.role !== 'Head Coach' ? `<span class="badge po">${esc(role(h.role))}</span>` : ''}</div>
+    <div class="facts">
+      <div><b>例行賽</b>${record(h.wins, h.losses)}（${fmt.pct(h.pct)}）</div>
+      <div><b>場數</b>${h.games} 場</div>
+      <div><b>季後賽</b>${h.playoff_wins === null ? '-' : record(h.playoff_wins, h.playoff_losses)}</div>
+      <div class="wide"><b>執教期間</b>${h.first_game_date ? `${fmt.date(h.first_game_date)} ~ ${fmt.date(h.last_game_date)}` : '還沒有比賽'}</div>
+    </div>
+  </div>`;
+}
+
+function render(store) {
+  const el = document.getElementById('content');
+  if (!store.has('coaches')) {
+    el.innerHTML = `<section class="empty">試算表還沒有 coaches 分頁，或這一季沒有教練資料。<br>
+      在 importer 跑一次 update.bat（會自動補教練團並上傳），再按右上角「重新抓資料」。</section>`;
+    return;
+  }
+  const teams = store.teams();
+  const tab = TABS.some(([k]) => k === ui.param('tab')) ? ui.param('tab') : 'team';
+  const team = ui.param('team') || String(teams[0] ? teams[0].id : '');
+
+  el.innerHTML = `
+    <section>
+      <div class="toolbar">
+        <h1 class="grow">教練團</h1>
+        ${tab === 'team' ? `<label>球隊<select id="f-team">${teams.map((t) =>
+          `<option value="${t.id}">${esc(t.abbr)} ${esc(t.name)}</option>`).join('')}</select></label>` : ''}
+      </div>
+      <div class="tabs" style="margin-top:12px">${TABS.map(([k, l]) => `<button data-tab="${k}" class="${k === tab ? 'on' : ''}">${l}</button>`).join('')}</div>
+    </section>
+    <div id="panel" style="display:grid;gap:16px"></div>`;
+  el.querySelectorAll('[data-tab]').forEach((b) => { b.onclick = () => ui.go({ tab: b.dataset.tab === 'team' ? '' : b.dataset.tab }); });
+  const panel = document.getElementById('panel');
+
+  if (tab === 'team') {
+    document.getElementById('f-team').value = team;
+    document.getElementById('f-team').onchange = (e) => ui.go({ team: e.target.value }, true);
+    const s = store.coachStaff(team);
+    const t = s.team;
+    const staffTable = (rows, empty) => rows.length ? `<div class="tablewrap"><table><thead><tr><th>姓名</th><th>職稱</th><th class="muted">官方職稱</th></tr></thead><tbody>${
+      rows.map((r) => `<tr><td>${esc(r.name)}</td><td>${esc(role(r.role))}</td><td class="muted">${esc(r.role)}</td></tr>`).join('')}</tbody></table></div>`
+      : `<div class="empty">${empty}</div>`;
+    const noOfficial = '官方資料未提供（NBA 官方 API 這一季沒有這隊的名單，或給的是其他賽季的名單，已排除）';
+    panel.innerHTML = `
+      <section>
+        <div class="toolbar"><h2 class="grow" style="margin:0">${esc(t.city)} ${esc(t.name)}・總教練</h2>
+          ${s.changed ? `<span class="badge po">季中換帥 ${s.heads.length - 1} 次</span>` : ''}</div>
+        ${s.heads.length ? `<div class="coach-cards">${s.heads.map((h, i) => headCard(h, i, s.heads.length)).join('')}</div>`
+          : '<div class="empty">這一季沒有總教練資料</div>'}
+      </section>
+      <section>
+        <h2>助理教練 <span class="muted">${s.assistants.length} 人</span></h2>
+        ${staffTable(s.assistants, s.official ? '官方名單上沒有助理教練' : noOfficial)}
+      </section>
+      <section>
+        <h2>防護與體能 <span class="muted">${s.support.length} 人</span></h2>
+        ${staffTable(s.support, s.official ? '官方名單上沒有防護與體能人員' : '官方資料未提供')}
+      </section>
+      <div class="note">總教練與換帥順序來自 Basketball-Reference，戰績用本系統的比賽資料計算（季中換帥依 bbref 的場數切分）；
+        助理教練、防護與體能人員來自 NBA 官方球隊名單，順序照官方。</div>`;
+  } else {
+    const conf = ui.param('conf');
+    const rows = store.coachLeague().filter((r) => !conf || r.conference === conf);
+    panel.innerHTML = `<section>
+        <div class="toolbar" style="margin-bottom:10px">
+          <label>分區<select id="f-conf"><option value="">全部</option><option value="East">東區</option><option value="West">西區</option></select></label>
+          <span class="muted">${rows.length} 隊・季中換帥 ${rows.filter((r) => r.changed).length} 隊</span>
+        </div>
+        <div id="tbl"></div>
+      </section>
+      <div class="note">戰績是球隊整季合計（換帥的球隊把每位總教練加起來）；點球隊看完整教練團。</div>`;
+    document.getElementById('f-conf').value = conf;
+    document.getElementById('f-conf').onchange = (e) => ui.go({ conf: e.target.value }, true);
+    ui.table(document.getElementById('tbl'), [
+      { key: 'team', label: '球隊', value: (r) => r.team.abbr,
+        render: (r) => `<a href="?team=${r.team.id}">${esc(r.team.abbr)}</a> <span class="muted">${esc(r.team.name)}</span>` },
+      { key: 'conference', label: '分區', fmt: (v) => CONF[v] || v || '-' },
+      { key: 'coach', label: '總教練', value: (r) => (r.current ? r.current.name : ''),
+        render: (r) => (r.heads.length ? r.heads.map((h) => esc(h.name)).join(' → ') : '-')
+          + (r.changed ? ' <span class="badge po">換帥</span>' : '') },
+      { key: 'wins', label: '勝', num: true }, { key: 'losses', label: '敗', num: true },
+      { key: 'pct', label: '勝率', num: true, fmt: fmt.pct },
+      { key: 'playoff', label: '季後賽', num: true, value: (r) => r.playoff_wins,
+        render: (r) => (r.playoff_wins === null ? '-' : record(r.playoff_wins, r.playoff_losses)) },
+      { key: 'assistants', label: '助理教練', num: true, render: (r) => (r.official ? r.assistants : '<span class="muted">未提供</span>') },
+    ], { rows, sortKey: 'pct', empty: '沒有教練資料' });
+  }
+}
+
+ui.boot({
+  active: 'coach',
+  tables: ['teams'],
+  optional: ['coaches'],
+  render,
+});
+</script>
+</body>
+</html>

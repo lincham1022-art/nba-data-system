@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>單場 - NBA 資料整理系統</title>
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<main>
+  <div id="status" class="status">讀取中…</div>
+  <div id="content" style="display:grid;gap:16px"></div>
+</main>
+<script src="js/datastore.js"></script>
+<script src="js/ui.js"></script>
+<script>
+const { ui } = NBA;
+const { esc, fmt, link } = ui;
+
+function boxTable(store, el, side) {
+  const t = side.totals;
+  const foot = `<tr><td>全隊</td><td></td><td class="num">${fmt.n0(t.minutes)}</td><td class="num">${t.pts}</td><td class="num">${t.oreb}</td><td class="num">${t.dreb}</td><td class="num">${t.reb}</td>
+    <td class="num">${t.ast}</td><td class="num">${t.stl}</td><td class="num">${t.blk}</td><td class="num">${t.tov}</td><td class="num">${t.pf}</td>
+    <td class="num">${fmt.ma(t.fgm, t.fga)}<br><span class="muted">${fmt.pct(t.fg_pct)}</span></td>
+    <td class="num">${fmt.ma(t.fg3m, t.fg3a)}<br><span class="muted">${fmt.pct(t.fg3_pct)}</span></td>
+    <td class="num">${fmt.ma(t.ftm, t.fta)}<br><span class="muted">${fmt.pct(t.ft_pct)}</span></td><td></td><td></td></tr>`;
+  ui.table(el, [
+    { key: 'name', label: '球員', sort: false, render: (r) => link.player(store, r.player_id) + (r.starter === true ? '<span class="starter-mark">先發</span>' : '') },
+    { key: 'pos', label: '位置', sort: false, value: (r) => store.player(r.player_id).position },
+    { key: 'minutes', label: 'MIN', num: true, fmt: fmt.n1 },
+    { key: 'pts', label: 'PTS', num: true }, { key: 'oreb', label: 'OREB', num: true }, { key: 'dreb', label: 'DREB', num: true },
+    { key: 'reb', label: 'REB', num: true }, { key: 'ast', label: 'AST', num: true }, { key: 'stl', label: 'STL', num: true },
+    { key: 'blk', label: 'BLK', num: true }, { key: 'tov', label: 'TOV', num: true }, { key: 'pf', label: 'PF', num: true },
+    { key: 'fg', label: 'FG', num: true, value: (r) => r.fgm, render: (r) => fmt.ma(r.fgm, r.fga) },
+    { key: 'fg3', label: '3P', num: true, value: (r) => r.fg3m, render: (r) => fmt.ma(r.fg3m, r.fg3a) },
+    { key: 'ft', label: 'FT', num: true, value: (r) => r.ftm, render: (r) => fmt.ma(r.ftm, r.fta) },
+    { key: 'plus_minus', label: '+/-', num: true, fmt: fmt.signed },
+    { key: 'gmsc', label: 'GmSc', num: true, fmt: fmt.n1 },
+  ], { rows: side.players, foot, empty: '這場沒有球員數據' });
+}
+
+function render(store) {
+  const el = document.getElementById('content');
+  const id = ui.param('id');
+  const b = id ? store.box(id) : null;
+  if (!b) {
+    const d = store.latestDate();
+    el.innerHTML = `<section class="empty">${id ? `找不到比賽 ${esc(id)}` : '沒有指定比賽'}。到 ${link.day(d, '每日最佳')} 選一場。</section>`;
+    return;
+  }
+  const g = b.game, A = b.away, H = b.home;
+  document.title = `${A.team.abbr} @ ${H.team.abbr} ${g.game_date} - NBA 資料整理系統`;
+  const awayWin = A.score > H.score;
+  const hasQ = [A, H].every((s) => s.quarters.every((q) => q !== '' && q !== undefined));
+  const ot = Number(A.ot) > 0 || Number(H.ot) > 0;
+  const same = store.gamesOn(g.game_date).filter((x) => Number(x.game_id) !== Number(g.game_id));
+
+  const teamBlock = (s, win) => `<div class="team ${win ? '' : 'lose'}"><div class="abbr">${esc(s.team.abbr)}</div>
+    <div class="full">${esc(s.team.city)} ${esc(s.team.name)}</div><div class="score">${s.score}</div></div>`;
+
+  const lineRow = (s) => `<tr><td><b>${esc(s.team.abbr)}</b></td>${s.quarters.map((q) => `<td class="num">${esc(q)}</td>`).join('')}
+    ${ot ? `<td class="num">${esc(s.ot)}</td>` : ''}<td class="num"><b>${s.score}</b></td></tr>`;
+
+  const CMP = [['投籃命中率', 'fg_pct', fmt.pct], ['三分命中率', 'fg3_pct', fmt.pct], ['罰球命中率', 'ft_pct', fmt.pct],
+    ['籃板', 'reb'], ['進攻籃板', 'oreb'], ['助攻', 'ast'], ['抄截', 'stl'], ['阻攻', 'blk'], ['失誤', 'tov', null, true], ['犯規', 'pf', null, true]];
+  const cmpRow = ([label, k, f, lowerBetter]) => {
+    const a = A.totals[k], h = H.totals[k], show = f || ((v) => v);
+    const aBetter = a !== h && (lowerBetter ? a < h : a > h);
+    const hBetter = a !== h && !aBetter;
+    return `<tr><td class="${aBetter ? 'better' : ''}">${show(a)}</td><td>${label}</td><td class="${hBetter ? 'better' : ''}">${show(h)}</td></tr>`;
+  };
+
+  el.innerHTML = `
+    <section>
+      <div class="muted" style="margin-bottom:10px">${link.day(g.game_date, `‹ ${esc(g.game_date)}（${fmt.weekday(g.game_date)}）每日最佳`)}</div>
+      <div class="scoreboard">${teamBlock(A, awayWin)}
+        <div class="mid">${g.game_type === 'Playoffs' ? '<span class="badge po">季後賽</span>' : '<span class="badge">例行賽</span>'}<br>客 @ 主${ot ? '<br>延長賽' : ''}<br>Game ID ${esc(g.game_id)}</div>
+        ${teamBlock(H, !awayWin)}</div>
+    </section>
+    <div class="grid2">
+      <section><h2>每節比分</h2>${hasQ
+        ? `<div class="tablewrap"><table><thead><tr><th>球隊</th><th class="num">1</th><th class="num">2</th><th class="num">3</th><th class="num">4</th>${ot ? '<th class="num">OT</th>' : ''}<th class="num">總分</th></tr></thead>
+           <tbody>${lineRow(A)}${lineRow(H)}</tbody></table></div>`
+        : '<div class="empty">這場沒有每節比分（可在 manual_linescore.csv 補）</div>'}</section>
+      <section><h2>全隊數據對比</h2><div class="tablewrap"><table class="compare"><thead><tr><th>${esc(A.team.abbr)}</th><th></th><th class="num">${esc(H.team.abbr)}</th></tr></thead>
+        <tbody>${CMP.map(cmpRow).join('')}</tbody></table></div></section>
+    </div>
+    <section><h2>${esc(A.team.abbr)} ${esc(A.team.name)}（客）</h2><div id="box-away"></div></section>
+    <section><h2>${esc(H.team.abbr)} ${esc(H.team.name)}（主）</h2><div id="box-home"></div></section>
+    ${same.length ? `<section><h2>同日其他比賽</h2><div class="games-grid">${same.map((x) =>
+      `<a class="game-card" href="game.html?id=${x.game_id}"><div class="line"><span>${esc(store.team(x.away_team_id).abbr)}</span><span>${x.away_score}</span></div>
+       <div class="line"><span>${esc(store.team(x.home_team_id).abbr)}</span><span>${x.home_score}</span></div></a>`).join('')}</div></section>` : ''}
+    <div class="muted">先發欄位在沒有抓逐場明細的比賽會是空白；分鐘數有明細時是精確分鐘（34.2 = 34 分 12 秒）</div>`;
+
+  boxTable(store, document.getElementById('box-away'), A);
+  boxTable(store, document.getElementById('box-home'), H);
+}
+
+ui.boot({ active: '', tables: ['teams', 'players', 'games', 'player_game_stats'], render });
+</script>
+</body>
+</html>

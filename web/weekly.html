@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>每週最佳 - NBA 資料整理系統</title>
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<main>
+  <div id="status" class="status">讀取中…</div>
+  <div id="content" style="display:grid;gap:16px"></div>
+</main>
+<script src="js/datastore.js"></script>
+<script src="js/ui.js"></script>
+<script>
+const { ui } = NBA;
+const { esc, fmt, link } = ui;
+
+const CONF = [['east', '東區'], ['west', '西區']];
+const md = (d) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`;
+const weekLabel = (w) => `第 ${w.n} 週（${md(w.start)} – ${md(w.end)}）`;
+const line = (r) => `${fmt.n1(r.per.pts)} 分 ${fmt.n1(r.per.reb)} 籃板 ${fmt.n1(r.per.ast)} 助攻`;
+
+function render(store) {
+  const el = document.getElementById('content');
+  const weeks = store.weeks();
+  if (!weeks.length) { el.innerHTML = '<section class="empty">這一季還沒有例行賽</section>'; return; }
+  const asked = ui.param('week');
+  const i = Math.max(0, weeks.findIndex((w) => w.start === asked));
+  const w = weeks[i]; // weeks 新到舊：i - 1 是後一週
+  const minGames = ui.param('min') === '1' ? 1 : 2;
+  const b = store.weekBest(w.start, { minGames });
+  const today = new Date().toISOString().slice(0, 10);
+  const partial = w.end >= store.latestDate() && i === 0 && today <= w.end;
+
+  const winner = (r, label) => (r ? `<div class="star">
+      <div class="rank">${label}每週最佳</div>
+      <div class="name">${link.player(store, r.player_id)} <span class="muted">${esc(r.team.abbr)}</span></div>
+      <div class="big">${esc(line(r))}</div>
+      <div class="sub">${r.gp} 場・球隊這週 ${r.wins}-${r.losses}・Game Score 平均 ${fmt.n1(r.gmsc)}・真實命中率 ${fmt.pct(r.ts_pct)}</div>
+      <div class="sub">最佳一場：${esc(md(r.best.date))} ${ui.matchup(store, r.best)} ${link.game(r.best.game_id, `${esc(ui.statLine(r.best))}`)}</div></div>`
+    : `<div class="star"><div class="rank">${label}每週最佳</div><div class="muted">這週沒有球員出賽達 ${minGames} 場</div></div>`);
+
+  el.innerHTML = `
+    <section>
+      <div class="daybar">
+        <h1>每週最佳</h1>
+        <button class="ghost sm" id="prev" ${i >= weeks.length - 1 ? 'disabled' : ''}>‹ 前一週</button>
+        <select id="pick">${weeks.map((x) => `<option value="${x.start}">${weekLabel(x)}</option>`).join('')}</select>
+        <button class="ghost sm" id="next" ${i <= 0 ? 'disabled' : ''}>後一週 ›</button>
+        <button class="ghost sm" id="latest">最新</button>
+        <a class="btnlink" href="daily.html">看每日最佳</a>
+        <span class="muted">${w.dates.length} 個比賽日${partial ? '・這週還沒打完' : ''}</span>
+      </div>
+    </section>
+    <section><div class="stars">${winner(b.east[0], '東區')}${winner(b.west[0], '西區')}</div></section>
+    ${CONF.map(([k, l]) => `<section><h2>${l}排行 <span class="muted">${b[k].length} 人出賽 ${minGames} 場以上</span></h2><div id="tbl-${k}"></div></section>`).join('')}
+    <section><h2>歷週得主</h2><div id="hist"></div></section>
+    <div class="note">仿照 NBA 官方 Player of the Week：週一到週日、東西區各選一位。這裡用公式選：出賽至少 ${minGames} 場
+      （<a href="#" id="toggle-min">${minGames === 2 ? '改成 1 場也算' : '改回至少 2 場'}</a>）、Game Score 平均最高，同分看球隊這週勝場。
+      官方是聯盟評選，也會看球隊戰績，結果不一定相同。分區依球員這週最後一場的球隊。</div>`;
+
+  const cols = [
+    { key: 'name', label: '球員', value: (r) => r.player.name, render: (r) => link.player(store, r.player_id) },
+    { key: 'team', label: '球隊', value: (r) => r.team.abbr, render: (r) => esc(r.team.abbr) },
+    { key: 'gp', label: '出賽', num: true },
+    { key: 'record', label: '球隊戰績', value: (r) => r.wins - r.losses, render: (r) => `${r.wins}-${r.losses}` },
+    { key: 'pts', label: 'PTS', num: true, value: (r) => r.per.pts, fmt: fmt.n1 },
+    { key: 'reb', label: 'REB', num: true, value: (r) => r.per.reb, fmt: fmt.n1 },
+    { key: 'ast', label: 'AST', num: true, value: (r) => r.per.ast, fmt: fmt.n1 },
+    { key: 'stl', label: 'STL', num: true, value: (r) => r.per.stl, fmt: fmt.n1 },
+    { key: 'blk', label: 'BLK', num: true, value: (r) => r.per.blk, fmt: fmt.n1 },
+    { key: 'fg_pct', label: 'FG%', num: true, fmt: fmt.pct },
+    { key: 'ts_pct', label: 'TS%', num: true, fmt: fmt.pct, title: '真實命中率 = 得分 / (2 × (出手 + 0.44 × 罰球出手))' },
+    { key: 'gmsc', label: 'GmSc 平均', num: true, fmt: fmt.n1 },
+    { key: 'best', label: '最佳一場', sort: false, render: (r) => `${esc(md(r.best.date))} ${link.game(r.best.game_id, esc(ui.statLine(r.best)))}` },
+  ];
+  for (const [k] of CONF) ui.table(document.getElementById('tbl-' + k), cols, { rows: b[k], sortKey: 'gmsc', limit: 10, empty: `沒有球員出賽達 ${minGames} 場` });
+
+  const hist = store.weeklyWinners({ minGames });
+  const who = (r) => (r ? `${link.player(store, r.player_id)} <span class="muted">${esc(r.team.abbr)}・${fmt.n1(r.gmsc)}・${r.wins}-${r.losses}</span>` : '<span class="muted">-</span>');
+  document.getElementById('hist').innerHTML = `<div class="tablewrap"><table><thead><tr><th>週</th><th>東區</th><th>西區</th></tr></thead><tbody>${hist.map((x) =>
+    `<tr${x.start === w.start ? ' class="on"' : ''}><td><a href="#" data-week="${x.start}">${weekLabel(x)}</a></td><td>${who(x.east)}</td><td>${who(x.west)}</td></tr>`).join('')}</tbody></table></div>
+    <div class="muted" style="margin-top:6px">${(() => {
+      const count = new Map();
+      for (const x of hist) for (const r of [x.east, x.west]) if (r) count.set(r.player_id, (count.get(r.player_id) || 0) + 1);
+      const top = [...count.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5);
+      return top.length ? '最多次：' + top.map(([pid, n]) => `${esc(store.player(pid).name)} ${n} 次`).join('、') : '';
+    })()}</div>`;
+
+  document.getElementById('pick').value = w.start;
+  document.getElementById('pick').onchange = (e) => ui.go({ week: e.target.value });
+  document.getElementById('prev').onclick = () => ui.go({ week: weeks[i + 1].start });
+  document.getElementById('next').onclick = () => ui.go({ week: weeks[i - 1].start });
+  document.getElementById('latest').onclick = () => ui.go({ week: '' });
+  document.getElementById('toggle-min').onclick = (e) => { e.preventDefault(); ui.go({ min: minGames === 2 ? '1' : '' }, true); };
+  el.querySelectorAll('[data-week]').forEach((a) => { a.onclick = (e) => { e.preventDefault(); ui.go({ week: a.dataset.week }); window.scrollTo(0, 0); }; });
+}
+
+ui.boot({ active: 'daily', tables: ['teams', 'players', 'games', 'player_game_stats'], render });
+</script>
+</body>
+</html>
