@@ -55,7 +55,7 @@ function render(store) {
     <section>
       <div class="toolbar">
         <div class="team-head grow">
-          <div class="badge-big" style="background:${color}">${esc(team.abbr)}</div>
+          ${ui.imagesOn() ? ui.teamLogo(team, 64) : `<div class="badge-big" style="background:${color}">${esc(team.abbr)}</div>`}
           <div><h1 style="margin:0">${esc(team.city)} ${esc(team.name)}</h1>
             <div class="muted">${esc(CONF[team.raw.conference] || team.raw.conference || '')}・${esc(team.raw.division || '')} 組${head ? `・總教練 ${esc(head.name)}` : ''}</div></div>
         </div>
@@ -85,7 +85,7 @@ function render(store) {
     <section><h2>數據領先者 <span class="muted">場均、出賽 5 場以上</span></h2>
       <div class="leaders">${LEAD.map(([k, l]) => {
         const top = leaders[k] || [];
-        return `<div class="ld"><div class="k">${l}</div>${top[0] ? `<div class="who-row">${ui.avatar(top[0].player.name, team, 32)}<div>${link.player(store, top[0].player_id)}<div class="v">${fmt.n1(top[0].per[k])}</div></div></div>
+        return `<div class="ld"><div class="k">${l}</div>${top[0] ? `<div class="who-row">${ui.avatar(top[0].player.name, team, 32, top[0].player_id)}<div>${link.player(store, top[0].player_id)}<div class="v">${fmt.n1(top[0].per[k])}</div></div></div>
           <div class="muted">${top.slice(1).map((r) => `${esc(r.player.name)} ${fmt.n1(r.per[k])}`).join('・')}</div>` : '<div class="muted">-</div>'}</div>`;
       }).join('')}</div></section>
 
@@ -117,7 +117,7 @@ function render(store) {
   document.getElementById('f-team').onchange = (e) => ui.go({ team: e.target.value });
   const byId = new Map(players.map((p) => [p.player_id, p]));
   ui.table(document.getElementById('roster'), [
-    { key: 'name', label: '球員', value: (r) => r.player.name, render: (r) => `<span class="who-row">${ui.avatar(r.player.name, team, 26)}${link.player(store, r.player_id)}</span>` },
+    { key: 'name', label: '球員', value: (r) => r.player.name, render: (r) => `<span class="who-row">${ui.avatar(r.player.name, team, 26, r.player_id)}${link.player(store, r.player_id)}</span>` },
     { key: 'pos', label: '位置', value: (r) => r.player.position || '' },
     { key: 'age', label: '年齡', num: true, value: (r) => ui.age(r.player.birth_date, date), fmt: (v) => (v === null || v === undefined ? '-' : v) },
     { key: 'gp', label: '出賽', num: true },

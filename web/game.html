@@ -57,7 +57,7 @@ function render(store) {
   const ot = Number(A.ot) > 0 || Number(H.ot) > 0;
   const same = store.gamesOn(g.game_date).filter((x) => Number(x.game_id) !== Number(g.game_id));
 
-  const teamBlock = (s, win) => `<div class="team ${win ? '' : 'lose'}"><div class="abbr">${esc(s.team.abbr)}</div>
+  const teamBlock = (s, win) => `<div class="team ${win ? '' : 'lose'}">${ui.imagesOn() ? `<div class="logo">${ui.teamLogo(s.team, 72)}</div>` : ''}<div class="abbr">${esc(s.team.abbr)}</div>
     <div class="full">${esc(s.team.city)} ${esc(s.team.name)}</div><div class="score">${s.score}</div></div>`;
 
   const lineRow = (s) => `<tr><td><b>${esc(s.team.abbr)}</b></td>${s.quarters.map((q) => `<td class="num">${esc(q)}</td>`).join('')}

@@ -208,12 +208,14 @@
     s.innerHTML = `<h2>設定（存在這個瀏覽器，跟測試頁共用）</h2><div class="row">${CFG.map(([k, label, ph]) =>
       `<label>${esc(label)}<input data-k="${k}" value="${esc(ls.get(k))}" placeholder="${esc(ph)}"${k === 'writeKey' ? ' type="password" autocomplete="off"' : ''}></label>`).join('')}</div>
       <div class="muted" style="margin-top:6px">一般只要 Apps Script 網址（網站已內建的話可以留白）。試算表 ID + API 金鑰兩個都填時改成瀏覽器直接讀（較快），試算表要開「知道連結的任何人可檢視」</div>
-      <div class="btns"><button data-ui="save">儲存並重新讀取</button><button class="ghost" data-ui="clear">清除快取</button></div>`;
+      <div class="btns"><button data-ui="save">儲存並重新讀取</button><button class="ghost" data-ui="clear">清除快取</button>
+        <button class="ghost" data-ui="images">${imagesOn() ? '不顯示球員照片與隊徽' : '顯示球員照片與隊徽'}</button></div>`;
     main.prepend(s);
     s.querySelector('[data-ui=save]').addEventListener('click', () => {
       s.querySelectorAll('input[data-k]').forEach((i) => ls.set(i.dataset.k, i.value.trim()));
       location.reload();
     });
+    s.querySelector('[data-ui=images]').addEventListener('click', () => { ls.set('noImages', imagesOn() ? '1' : ''); location.reload(); });
     s.querySelector('[data-ui=clear]').addEventListener('click', async (e) => {
       const st = new NBA.DataStore({});
       await st.clearCache().catch(() => {});
@@ -232,8 +234,16 @@
    * 每頁進入點：導覽列 -> 檢查設定 -> Data Store 讀表 -> render(store)
    * @param {object} o { active, tables, optional, render(store) }
    */
+  function mountFooter() {
+    const f = document.createElement('footer');
+    f.className = 'site-foot';
+    f.innerHTML = `<div class="wrap">非官方網站，與 NBA 及各球隊無關，僅供資料庫系統課堂作業展示。${imagesOn() ? '球員照片與隊徽連結自 NBA 官方網站，版權屬 NBA 及各球隊。' : ''}數據來源 NBA.com 統計資料、Basketball-Reference。</div>`;
+    document.body.appendChild(f);
+  }
+
   async function boot(o) {
     mountHeader(o.active);
+    mountFooter();
     const c = config();
     if (!c.gasUrl && !(c.sheetId && c.apiKey)) {
       toggleSettings(true);
@@ -291,12 +301,41 @@
     POR: '#e03a3e', SAC: '#5a2d81', SAS: '#55585a', TOR: '#ce1141', UTA: '#002b5c', WAS: '#002b5c',
   };
   const teamColor = (t) => TEAM_COLOR[t && t.abbr] || '#6b7280';
-  /** 頭像：名字縮寫 + 球隊色（不用真實照片） */
-  function avatar(name, team, size = 36) {
+
+  /*
+   * 球員照片、隊徽：直接連 NBA 官方 CDN（不下載、不存進 repo 或試算表）；版權屬 NBA 與各球隊，頁尾有聲明
+   * 載不到（新秀、自創球員、CDN 改網址）-> 自動退回縮寫頭像／縮寫；設定裡可整站關掉圖片
+   */
+  const IMG = {
+    face: (pid) => `https://cdn.nba.com/headshots/nba/latest/260x190/${pid}.png`,
+    faceBig: (pid) => `https://cdn.nba.com/headshots/nba/latest/1040x760/${pid}.png`,
+    logo: (tid) => `https://cdn.nba.com/logos/nba/${tid}/global/L/logo.svg`,
+  };
+  const imagesOn = () => ls.get('noImages') !== '1';
+  const realId = (id) => Number(id) > 0; // 自創球員是負數 id
+  const initials = (name) => {
     const w = String(name || '?').replace(/[^\p{L}\s'-]/gu, '').trim().split(/\s+/).filter(Boolean);
-    const ini = ((w[0] || '?')[0] + (w.length > 1 ? w[w.length - 1][0] : '')).toUpperCase();
-    return `<span class="avatar" style="width:${size}px;height:${size}px;font-size:${Math.round(size * 0.38)}px;background:${teamColor(team)}" aria-hidden="true">${esc(ini)}</span>`;
+    return ((w[0] || '?')[0] + (w.length > 1 ? w[w.length - 1][0] : '')).toUpperCase();
+  };
+  /** 頭像：有 pid 就放官方大頭照，底下墊名字縮寫 + 球隊色（照片載不到就看到縮寫） */
+  function avatar(name, team, size = 36, pid) {
+    const img = imagesOn() && realId(pid) ? `<img src="${IMG.face(pid)}" alt="" loading="lazy" onerror="this.remove()">` : '';
+    return `<span class="avatar" style="width:${size}px;height:${size}px;font-size:${Math.round(size * 0.38)}px;background:${teamColor(team)}" aria-hidden="true">${esc(initials(name))}${img}</span>`;
+  }
+  /** 大張球員照（球員頁、今日之星）；載不到就整塊移除，由外層版面決定要不要留位置 */
+  function headshot(pid, cls = 'headshot') {
+    if (!imagesOn() || !realId(pid)) return '';
+    return `<img class="${cls}" src="${IMG.faceBig(pid)}" alt="" loading="lazy" onerror="this.remove()">`;
+  }
+  /** 隊徽：載入成功才蓋掉縮寫 */
+  function teamLogo(team, size = 20) {
+    const t = team || {};
+    const img = imagesOn() && realId(t.id) ? `<img src="${IMG.logo(t.id)}" alt="" loading="lazy" onload="this.parentNode.classList.add('ok')" onerror="this.remove()">` : '';
+    return `<span class="tlogo" style="width:${size}px;height:${size}px;font-size:${Math.max(8, Math.round(size * 0.3))}px;--tc:${teamColor(t)}" aria-hidden="true">${esc(t.abbr || '')}${img}</span>`;
   }
 
-  NBA.ui = { avatar, teamColor, TEAM_COLOR, sandboxId, setSandbox, applySandbox, sandboxBar, seasonOfDate, SANDBOX_TABLES, boot, config, esc, fmt, age, link, matchup, statLine, shooting, param, go, table, setStatus, GAME_TYPE, STATUS, isNil };
+  /** 今日之星等卡片：球隊色底 */
+  const tint = (team) => ` style="--tc:${teamColor(team)}"`;
+
+  NBA.ui = { tint, headshot, teamLogo, imagesOn, avatar, teamColor, TEAM_COLOR, sandboxId, setSandbox, applySandbox, sandboxBar, seasonOfDate, SANDBOX_TABLES, boot, config, esc, fmt, age, link, matchup, statLine, shooting, param, go, table, setStatus, GAME_TYPE, STATUS, isNil };
 })();

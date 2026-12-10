@@ -25,7 +25,7 @@ const SEED = { playoff: ['季後賽', 'ok'], playin: ['附加賽', 'po'], out: [
 const wl = (a) => `${a[0]}-${a[1]}`;
 const f1 = (v) => (v === null || v === undefined ? '-' : v.toFixed(1));
 const signed = (v) => (v === null || v === undefined ? '-' : `<span style="color:var(${v > 0 ? '--ok' : v < 0 ? '--bad' : '--muted'})">${v > 0 ? '+' : ''}${v.toFixed(1)}</span>`);
-const teamCell = (t) => `<a href="team.html?team=${t.id}">${esc(t.abbr)}</a> <span class="muted">${esc(t.name)}</span>`; // 點隊名 -> 球隊頁（對戰從球隊頁進）
+const teamCell = (t) => `${NBA.ui.teamLogo(t, 18)} <a href="team.html?team=${t.id}">${esc(t.abbr)}</a> <span class="muted">${esc(t.name)}</span>`; // 點隊名 -> 球隊頁（對戰從球隊頁進）
 
 function render(store) {
   const el = document.getElementById('content');

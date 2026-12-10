@@ -210,7 +210,7 @@ function playerPanel(store, sc, p, dis) {
 
   return `<section>
     <div class="team-head">
-      ${ui.avatar(p.name, team, 56)}
+      ${ui.avatar(p.name, team, 56, pid)}
       <div class="grow"><h2 style="margin:0">${esc(p.name)} ${tags.map(([t, c]) => `<span class="badge ${c}">${t}</span>`).join(' ')}</h2>
         <div class="muted">${team ? `${esc(team.city)} ${esc(team.name)}` : '自由球員'}・${esc(p.position || '-')}・${p.height_cm ? `${p.height_cm} cm` : '-'}・${ui.age(p.birth_date, base) ?? '-'} 歲
           ${created ? '' : `・<a href="player.html?id=${pid}">球員頁 →</a>`} <a href="compare.html?p=${pid}:${esc(store.season)}">比較頁 →</a></div></div>

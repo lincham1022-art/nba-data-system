@@ -36,7 +36,7 @@ function render(store) {
   const today = new Date().toISOString().slice(0, 10);
   const partial = w.end >= store.latestDate() && i === 0 && today <= w.end;
 
-  const winner = (r, label) => (r ? `<div class="star">
+  const winner = (r, label) => (r ? `<div class="star"${ui.tint(r.team)}>${ui.headshot(r.player_id)}
       <div class="rank">${label}每週最佳</div>
       <div class="name">${link.player(store, r.player_id)} <span class="muted">${esc(r.team.abbr)}</span></div>
       <div class="big">${esc(line(r))}</div>
@@ -64,7 +64,7 @@ function render(store) {
       官方是聯盟評選，也會看球隊戰績，結果不一定相同。分區依球員這週最後一場的球隊。</div>`;
 
   const cols = [
-    { key: 'name', label: '球員', value: (r) => r.player.name, render: (r) => link.player(store, r.player_id) },
+    { key: 'name', label: '球員', value: (r) => r.player.name, render: (r) => `<span class="who-row">${ui.avatar(r.player.name, r.team, 26, r.player_id)}${link.player(store, r.player_id)}</span>` },
     { key: 'team', label: '球隊', value: (r) => r.team.abbr, render: (r) => esc(r.team.abbr) },
     { key: 'gp', label: '出賽', num: true },
     { key: 'record', label: '球隊戰績', value: (r) => r.wins - r.losses, render: (r) => `${r.wins}-${r.losses}` },

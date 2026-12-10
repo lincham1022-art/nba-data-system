@@ -126,6 +126,7 @@ function renderPlayer(store, el, pid) {
   el.innerHTML = `
     <section>
       <div class="profile">
+        ${ui.imagesOn() && Number(pid) > 0 ? `<div class="profile-photo"${ui.tint(team)}>${ui.headshot(pid)}</div>` : ''}
         <div class="who"><div class="muted"><a href="player.html">球員總覽</a> ›</div><h1>${esc(p.name)}</h1>
           <div style="margin-top:6px">${statusChips || '<span class="badge ok">無傷病紀錄</span>'}</div>
           <div class="muted" style="margin-top:4px">狀態以資料最後一天 ${esc(last)} 計算</div>

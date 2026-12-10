@@ -37,7 +37,7 @@ function render(store) {
   const rows = showAll ? m.rows : m.rows.filter((r) => r.rank);
   const top = m.rows.filter((r) => r.rank).slice(0, 3);
 
-  const card = (r) => `<div class="star">
+  const card = (r) => `<div class="star"${ui.tint(r.team)}>${ui.headshot(r.player_id)}
       <div class="rank">第 ${r.rank} 名・分數 ${f2(r.score)}${r.vote ? `・實際投票第 ${r.vote.rank}` : ''}</div>
       <div class="name">${link.player(store, r.player_id)} <span class="muted">${esc(r.team.abbr)}</span></div>
       <div class="big">${fmt.n1(r.per.pts)} 分 ${fmt.n1(r.per.reb)} 籃板 ${fmt.n1(r.per.ast)} 助攻</div>
@@ -75,8 +75,8 @@ function render(store) {
   document.getElementById('f-all').onchange = (e) => ui.go({ all: e.target.checked ? '1' : '' }, true);
   const cols = [
     { key: 'rank', label: '#', num: true, fmt: (v) => (v === null ? '-' : v) },
-    { key: 'name', label: '球員', value: (r) => r.player.name, render: (r) => link.player(store, r.player_id) },
-    { key: 'team', label: '球隊', value: (r) => r.team.abbr, render: (r) => esc(r.team.abbr) },
+    { key: 'name', label: '球員', value: (r) => r.player.name, render: (r) => `<span class="who-row">${ui.avatar(r.player.name, r.team, 26, r.player_id)}${link.player(store, r.player_id)}</span>` },
+    { key: 'team', label: '球隊', value: (r) => r.team.abbr, render: (r) => `<span class="who-row">${ui.teamLogo(r.team, 18)}${esc(r.team.abbr)}</span>` },
     { key: 'win', label: '球隊戰績', num: true, render: (r) => `${r.teamRecord[0]}-${r.teamRecord[1]}` },
     { key: 'elig', label: '65 場門檻', num: true, title: '符合門檻的場次（20 分鐘以上 + 最多 2 場 15~19 分鐘）',
       render: (r) => `${r.elig} <span class="badge ${STATUS[r.status][1]}">${STATUS[r.status][0]}</span>` },
