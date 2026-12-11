@@ -36,19 +36,22 @@ function render(store) {
     const away = store.team(g.away_team_id), home = store.team(g.home_team_id);
     const aw = Number(g.away_score) > Number(g.home_score);
     const ot = Number(g.home_ot) > 0 || Number(g.away_ot) > 0;
+    const done = g.away_score !== '' && g.away_score !== null && g.away_score !== undefined;
+    // 記分牌：兩隊列 + 固定的狀態列（終場／延長賽／季後賽都在同一列，卡片高度一致）
     return `<a class="game-card" href="game.html?id=${g.game_id}">
-      <div class="line ${aw ? 'win' : 'lose'}"><span>${ui.teamLogo(away, 22)} ${esc(away.abbr)} <span class="muted">${esc(away.name)}</span></span><span>${g.away_score}</span></div>
-      <div class="line ${aw ? 'lose' : 'win'}"><span>${ui.teamLogo(home, 22)} ${esc(home.abbr)} <span class="muted">${esc(home.name)}</span></span><span>${g.home_score}</span></div>
-      <div class="tags">${g.game_type === 'Playoffs' ? '<span class="badge po">季後賽</span> ' : ''}${ot ? '<span class="badge">延長賽</span>' : ''}</div></a>`;
+      <div class="line ${aw ? 'win' : 'lose'}"><span class="tm">${ui.teamLogo(away, 24)}<b>${esc(away.abbr)}</b><span class="nm">${esc(away.name)}</span></span><span class="sc">${g.away_score}</span></div>
+      <div class="line ${aw ? 'lose' : 'win'}"><span class="tm">${ui.teamLogo(home, 24)}<b>${esc(home.abbr)}</b><span class="nm">${esc(home.name)}</span></span><span class="sc">${g.home_score}</span></div>
+      <div class="tags"><span>${done ? '終場' : '未開賽'}${ot ? '・延長賽' : ''}</span>${g.game_type === 'Playoffs' ? '<span class="badge po">季後賽</span>' : ''}</div></a>`;
   };
 
   const top3 = best.slice().sort((a, b) => b.gmsc - a.gmsc).slice(0, 3);
   const star = (r, n) => `<div class="star"${ui.tint(store.team(r.team_id))}>${ui.headshot(r.player_id)}
       <div class="rank">第 ${n} 名・Game Score ${fmt.n1(r.gmsc)}</div>
       <div class="name">${link.player(store, r.player_id)}</div>
-      <div class="sub">${ui.matchup(store, r)}・${link.game(r.game_id, `${r.result} ${r.teamScore}-${r.oppScore}`)}</div>
-      <div class="big">${ui.numUnits(ui.statLine(r))}</div>
-      <div class="sub">${esc(ui.shooting(r))}・${fmt.n1(r.minutes)} 分鐘・+/- ${fmt.signed(r.plus_minus)}</div></div>`;
+      <div class="sub">${ui.segs([ui.matchup(store, r), link.game(r.game_id, `${r.result} ${r.teamScore}-${r.oppScore}`)])}</div>
+      <div class="big">${ui.numUnits(ui.statMain(r))}</div>
+      ${ui.statExtra(r) ? `<div class="xtra">${ui.numUnits(ui.statExtra(r))}</div>` : ''}
+      <div class="sub foot">${ui.segs([...ui.shooting(r).split('・').map(esc), `${fmt.n1(r.minutes)} 分鐘`, `+/- ${fmt.signed(r.plus_minus)}`])}</div></div>`;
 
   const LEAD = [['pts', '得分'], ['reb', '籃板'], ['ast', '助攻'], ['stl', '抄截'], ['blk', '阻攻'], ['fg3m', '三分命中']];
   const leaderCard = ([k, label]) => {
@@ -62,11 +65,11 @@ function render(store) {
     <section>
       <div class="daybar">
         <h1>每日最佳</h1>
-        <button class="ghost sm" id="prev" ${i <= 0 ? 'disabled' : ''}>‹ 前一個比賽日</button>
+        <div class="seg-ctl"><button class="ghost sm" id="prev" ${i <= 0 ? 'disabled' : ''} title="前一個比賽日">‹ 前一日</button>
         <input type="date" id="pick" value="${date}" min="${dates[0]}" max="${dates[dates.length - 1]}">
-        <button class="ghost sm" id="next" ${i >= dates.length - 1 ? 'disabled' : ''}>後一個比賽日 ›</button>
+        <button class="ghost sm" id="next" ${i >= dates.length - 1 ? 'disabled' : ''} title="後一個比賽日">後一日 ›</button></div>
         <button class="ghost sm" id="latest">最新</button>
-        <a class="btnlink" href="weekly.html">看每週最佳</a>
+        <a class="textlink" href="weekly.html">看每週最佳 ›</a>
         <span class="muted">${date}（${fmt.weekday(date)}）${games.length} 場比賽${asked && asked !== date ? `｜${esc(asked)} 沒有比賽，改顯示最接近的比賽日` : ''}</span>
       </div>
     </section>

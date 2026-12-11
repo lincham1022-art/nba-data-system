@@ -66,10 +66,17 @@
   /** 「LAL vs BOS」/「LAL @ BOS」 */
   const matchup = (store, r) => `${esc(store.team(r.team_id).abbr)} ${r.home ? 'vs' : '@'} ${esc(store.team(r.opp_id).abbr)}`;
   /** 「32 分 10 籃板 8 助攻」 */
-  /** 「33 分 10 籃板」-> 數字放大、單位維持小字（摘要卡用） */
+  /** 「33 分 10 籃板」-> 每組「數字＋單位」包成一個不會被拆開的單位，組與組之間有固定間距（摘要卡用） */
   function numUnits(text) {
-    return `<span class="nu">${esc(text).replace(/(-?\d+(?:\.\d+)?%?)/g, '<b>$1</b>')}</span>`;
+    const groups = [];
+    String(text).replace(/(-?\d+(?:\.\d+)?%?)\s*([^\d\s-][^\d\s]*)?/g, (m, n, u) => { groups.push(`<span class="sg"><b>${esc(n)}</b>${u ? `<i>${esc(u)}</i>` : ''}</span>`); return m; });
+    return `<span class="nu">${groups.join('')}</span>`;
   }
+  /** 一串用「・」分開的小字：每段不拆行，段與段之間才換行 */
+  const segs = (items) => items.filter(Boolean).map((x) => `<span class="seg">${x}</span>`).join('<span class="dot">・</span>');
+  /** 主要三組（得分、籃板、助攻）與額外表現（抄截、阻攻 3 個以上）分開 */
+  const statMain = (r) => `${r.pts} 分 ${r.reb} 籃板 ${r.ast} 助攻`;
+  const statExtra = (r) => [r.stl >= 3 ? `${r.stl} 抄截` : '', r.blk >= 3 ? `${r.blk} 阻攻` : ''].filter(Boolean).join(' ');
 
   function statLine(r) {
     const parts = [`${r.pts} 分`, `${r.reb} 籃板`, `${r.ast} 助攻`];
@@ -247,6 +254,13 @@
     el.className = 'status' + (bad ? ' bad' : '');
     el.textContent = msg;
   }
+  /** 狀態列：賽季與更新時間正常顯示，毫秒、快取、請求數等技術資訊放低調的 span */
+  function setStatusParts(main, tech) {
+    const el = document.getElementById('status');
+    if (!el) return;
+    el.className = 'status';
+    el.innerHTML = `<span class="st-main">${esc(main)}</span><span class="st-tech">${esc(tech)}</span>`;
+  }
 
   /**
    * 每頁進入點：導覽列 -> 檢查設定 -> Data Store 讀表 -> render(store)
@@ -314,7 +328,7 @@
     const n = (s) => src.filter((x) => x === s).length;
     const upd = lastUpdated(store);
     if (upd) { const f = document.querySelector('.site-foot .upd'); if (f) f.textContent = `資料最後更新 ${upd}。`; }
-    setStatus(`${c.season}｜${upd ? `資料更新 ${upd}｜` : ''}${Math.round(performance.now() - t0)} ms｜快取 ${n('cache')} 張、網路 ${n('network')} 張${n('stale-cache') ? `、離線舊快取 ${n('stale-cache')} 張` : ''}｜${store.client.requests} 次請求`);
+    setStatusParts(`${c.season}${upd ? `｜資料更新 ${upd}` : ''}`, `${Math.round(performance.now() - t0)} ms｜快取 ${n('cache')} 張、網路 ${n('network')} 張${n('stale-cache') ? `、離線舊快取 ${n('stale-cache')} 張` : ''}｜${store.client.requests} 次請求`);
     booted = true;
     if (useSb) sandboxBar(applySandbox(store), o.active);
     NBA.store = store; // 方便在 Console 查資料
@@ -378,5 +392,5 @@
   /** 今日之星等卡片：球隊色底 */
   const tint = (team) => ` style="--tc:${teamColor(team)}"`;
 
-  NBA.ui = { numUnits, tint, headshot, teamLogo, imagesOn, avatar, teamColor, TEAM_COLOR, sandboxId, setSandbox, applySandbox, sandboxBar, seasonOfDate, SANDBOX_TABLES, boot, config, esc, fmt, age, link, matchup, statLine, shooting, param, go, table, setStatus, GAME_TYPE, STATUS, isNil };
+  NBA.ui = { numUnits, segs, statMain, statExtra, tint, headshot, teamLogo, imagesOn, avatar, teamColor, TEAM_COLOR, sandboxId, setSandbox, applySandbox, sandboxBar, seasonOfDate, SANDBOX_TABLES, boot, config, esc, fmt, age, link, matchup, statLine, shooting, param, go, table, setStatus, GAME_TYPE, STATUS, isNil };
 })();

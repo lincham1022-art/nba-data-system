@@ -41,8 +41,8 @@ function render(store) {
       <div class="rank">第 ${r.rank} 名・分數 ${f2(r.score)}${r.vote ? `・實際投票第 ${r.vote.rank}` : ''}</div>
       <div class="name">${link.player(store, r.player_id)} <span class="muted">${esc(r.team.abbr)}</span></div>
       <div class="big">${ui.numUnits(`${fmt.n1(r.per.pts)} 分 ${fmt.n1(r.per.reb)} 籃板 ${fmt.n1(r.per.ast)} 助攻`)}</div>
-      <div class="sub">BPM ${fmt.n1(r.bpm)}（${sg(r.parts.bpm)}）・球隊 ${r.teamRecord[0]}-${r.teamRecord[1]}（${sg(r.parts.win)}）・得分（${sg(r.parts.ppg)}）</div>
-      <div class="sub"><span class="badge ${STATUS[r.status][1]}">${STATUS[r.status][0]}</span> 符合門檻 ${r.elig} 場${r.status === 'possible' ? `・球隊還剩 ${r.left} 場` : ''}</div></div>`;
+      <div class="sub foot">${ui.segs([`BPM ${fmt.n1(r.bpm)}（${sg(r.parts.bpm)}）`, `球隊 ${r.teamRecord[0]}-${r.teamRecord[1]}（${sg(r.parts.win)}）`, `得分（${sg(r.parts.ppg)}）`])}</div>
+      <div class="sub">${ui.segs([`<span class="badge ${STATUS[r.status][1]}">${STATUS[r.status][0]}</span> 符合門檻 ${r.elig} 場`, r.status === 'possible' ? `球隊還剩 ${r.left} 場` : ''])}</div></div>`;
 
   const name = (pid) => esc(store.player(pid).name);
   const check = m.check ? `<section><h2>公式 vs 真實投票</h2>

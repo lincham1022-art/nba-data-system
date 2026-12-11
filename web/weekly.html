@@ -40,7 +40,7 @@ function render(store) {
       <div class="rank">${label}每週最佳</div>
       <div class="name">${link.player(store, r.player_id)} <span class="muted">${esc(r.team.abbr)}</span></div>
       <div class="big">${ui.numUnits(line(r))}</div>
-      <div class="sub">${r.gp} 場・球隊這週 ${r.wins}-${r.losses}・Game Score 平均 ${fmt.n1(r.gmsc)}・真實命中率 ${fmt.pct(r.ts_pct)}</div>
+      <div class="sub foot">${ui.segs([`${r.gp} 場`, `球隊這週 ${r.wins}-${r.losses}`, `Game Score 平均 ${fmt.n1(r.gmsc)}`, `真實命中率 ${fmt.pct(r.ts_pct)}`])}</div>
       <div class="sub">最佳一場：${esc(md(r.best.date))} ${ui.matchup(store, r.best)} ${link.game(r.best.game_id, `${esc(ui.statLine(r.best))}`)}</div></div>`
     : `<div class="star"><div class="rank">${label}每週最佳</div><div class="muted">這週沒有球員出賽達 ${minGames} 場</div></div>`);
 
@@ -48,11 +48,11 @@ function render(store) {
     <section>
       <div class="daybar">
         <h1>每週最佳</h1>
-        <button class="ghost sm" id="prev" ${i >= weeks.length - 1 ? 'disabled' : ''}>‹ 前一週</button>
+        <div class="seg-ctl"><button class="ghost sm" id="prev" ${i >= weeks.length - 1 ? 'disabled' : ''}>‹ 前一週</button>
         <select id="pick">${weeks.map((x) => `<option value="${x.start}">${weekLabel(x)}</option>`).join('')}</select>
-        <button class="ghost sm" id="next" ${i <= 0 ? 'disabled' : ''}>後一週 ›</button>
+        <button class="ghost sm" id="next" ${i <= 0 ? 'disabled' : ''}>後一週 ›</button></div>
         <button class="ghost sm" id="latest">最新</button>
-        <a class="btnlink" href="daily.html">看每日最佳</a>
+        <a class="textlink" href="daily.html">看每日最佳 ›</a>
         <span class="muted">${w.dates.length} 個比賽日${partial ? '・這週還沒打完' : ''}</span>
       </div>
     </section>
