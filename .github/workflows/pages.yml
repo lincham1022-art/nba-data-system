@@ -1,5 +1,8 @@
 # 推到 GitHub 後自動把 web/ 發佈到 GitHub Pages（只發佈 web 資料夾，importer、gas、測試都不會放上網站）
-# 第一次：repo 的 Settings > Pages > Build and deployment > Source 選「GitHub Actions」
+# 做法：把 web/ 的內容推到 gh-pages 分支，Pages 從 gh-pages 分支發佈
+#   （12/11 改：原本 upload-pages-artifact + deploy-pages 一直出現「No artifacts named ... were found」，改成不經過 artifact）
+# 第一次：這個檔案推上去、跑成功之後，到 Settings > Pages > Build and deployment
+#   Source 選「Deploy from a branch」，Branch 選 gh-pages、資料夾 / (root)，按 Save
 name: 發佈網頁
 
 on:
@@ -9,9 +12,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
-  pages: write
-  id-token: write
+  contents: write # 要能推 gh-pages 分支
 
 concurrency:
   group: pages
@@ -20,18 +21,11 @@ concurrency:
 jobs:
   deploy:
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/configure-pages@v5
-      # 檔名加上第幾次嘗試：在同一個 run 按「Re-run」時，才不會撞到上一次留下的同名 artifact
-      - uses: actions/upload-pages-artifact@v3
+      - uses: peaceiris/actions-gh-pages@v4
         with:
-          path: web
-          name: github-pages-${{ github.run_attempt }}
-      - id: deployment
-        uses: actions/deploy-pages@v4
-        with:
-          artifact_name: github-pages-${{ github.run_attempt }}
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: ./web
+          publish_branch: gh-pages
+          force_orphan: true # gh-pages 只留最新一版，不累積歷史
