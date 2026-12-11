@@ -66,6 +66,11 @@
   /** 「LAL vs BOS」/「LAL @ BOS」 */
   const matchup = (store, r) => `${esc(store.team(r.team_id).abbr)} ${r.home ? 'vs' : '@'} ${esc(store.team(r.opp_id).abbr)}`;
   /** 「32 分 10 籃板 8 助攻」 */
+  /** 「33 分 10 籃板」-> 數字放大、單位維持小字（摘要卡用） */
+  function numUnits(text) {
+    return `<span class="nu">${esc(text).replace(/(-?\d+(?:\.\d+)?%?)/g, '<b>$1</b>')}</span>`;
+  }
+
   function statLine(r) {
     const parts = [`${r.pts} 分`, `${r.reb} 籃板`, `${r.ast} 助攻`];
     if (r.stl >= 3) parts.push(`${r.stl} 抄截`);
@@ -92,6 +97,16 @@
    * columns: [{ key, label, num, value(r), render(r), fmt(v), title, sort:false }]
    * opts: { rows, sortKey, sortDir, limit, empty, foot (HTML), rowClass(r) }
    */
+  // 表頭英文縮寫的中文說明：表格下方直接列出（不靠滑鼠懸停，投影與手機都看得到）
+  const ABBR = { GP: '出賽', GS: '先發', MIN: '上場分鐘', PTS: '得分', REB: '籃板', OREB: '進攻籃板', DREB: '防守籃板', AST: '助攻', STL: '抄截',
+    BLK: '阻攻', TOV: '失誤', PF: '犯規', FG: '投籃 命中/出手', '3P': '三分 命中/出手', FT: '罰球 命中/出手', 'FG%': '投籃命中率', '3P%': '三分命中率',
+    'FT%': '罰球命中率', 'TS%': '真實命中率', '+/-': '在場時球隊淨勝分', PER: '球員效率值', WS: '勝利貢獻值', WS48: '每 48 分鐘勝利貢獻',
+    'WS/48': '每 48 分鐘勝利貢獻', BPM: '每百回合正負值貢獻', VORP: '高於替補球員的價值', GmSc: 'Game Score（單場表現分）' };
+  const abbrNote = (columns) => {
+    const seen = [...new Set(columns.map((c) => c.label).filter((l) => ABBR[l]))];
+    return seen.length ? `<div class="abbr-note">${seen.map((l) => `<b>${esc(l)}</b> ${esc(ABBR[l])}`).join('　')}</div>` : '';
+  };
+
   function table(container, columns, opts) {
     const state = { key: opts.sortKey || null, dir: opts.sortDir || 'desc' };
     const val = (c) => c.value || ((r) => r[c.key]);
@@ -115,9 +130,10 @@
       const body = list.map((r) => `<tr${opts.rowClass ? ` class="${opts.rowClass(r)}"` : ''}>${columns.map((c) => {
         const v = val(c)(r);
         const html = c.render ? c.render(r) : c.fmt ? esc(c.fmt(v)) : esc(isNil(v) ? '-' : v);
-        return `<td class="${c.num ? 'num' : ''}">${html}</td>`;
+        const cls = [c.num ? 'num' : '', c.strong ? 'strong' : '', state.key === c.key ? 'sorted' : ''].filter(Boolean).join(' ');
+        return `<td${cls ? ` class="${cls}"` : ''}>${html}</td>`;
       }).join('')}</tr>`).join('');
-      container.innerHTML = `<div class="tablewrap"><table><thead><tr>${th}</tr></thead><tbody>${body}</tbody>${opts.foot ? `<tfoot>${opts.foot}</tfoot>` : ''}</table></div>`;
+      container.innerHTML = `<div class="tablewrap"><table><thead><tr>${th}</tr></thead><tbody>${body}</tbody>${opts.foot ? `<tfoot>${opts.foot}</tfoot>` : ''}</table></div>${abbrNote(columns)}`;
       container.querySelectorAll('th.sortable').forEach((h) => h.addEventListener('click', () => {
         const k = h.dataset.k, c = columns.find((x) => x.key === k);
         state.dir = state.key === k ? (state.dir === 'asc' ? 'desc' : 'asc') : (c.num ? 'desc' : 'asc');
@@ -158,7 +174,7 @@
     div.id = 'sandbox-bar';
     div.className = 'sandbox-bar' + (info.off ? ' off' : '');
     div.innerHTML = info.off ? `${esc(info.off)}　<button class="ghost sm" data-ui="sb-exit">離開沙盒</button>`
-      : `<b>沙盒模式</b>　${esc(info.sc.name)}（#${Number(info.sc.scenario_id)}）・看到的是修改後的資料，真實資料沒動
+      : `<span class="sb-tag">SANDBOX</span><b>模擬資料</b>　${esc(info.sc.name)}（#${Number(info.sc.scenario_id)}）・看到的是修改後的資料，真實資料沒動
         ${page === 'edit' ? '' : '<a href="edit.html">修改球員 →</a>'}<button class="ghost sm" data-ui="sb-exit">回到真實資料</button>`;
     const st = document.getElementById('status');
     st.parentNode.insertBefore(div, st);
@@ -173,6 +189,8 @@
   }
 
   function mountHeader(active) {
+    // 頁面代號（CSS 用來決定英文眉標，例如 trade -> TRADE LAB）；每週最佳與每日共用導覽項目，所以用檔名
+    document.body.dataset.page = (location.pathname.split('/').pop() || 'daily.html').replace(/\.html$/, '') || 'daily';
     const pages = [['daily', 'daily.html', '每日最佳'], ['standings', 'standings.html', '戰績'], ['team', 'team.html', '球隊'], ['mvp', 'mvp.html', 'MVP'], ['player', 'player.html', '球員'], ['compare', 'compare.html', '比較'], ['status', 'status.html', '狀態看板'], ['coach', 'coach.html', '教練團'], ['salary', 'salary.html', '薪資空間'], ['trade', 'trade.html', '模擬交易'], ['db', 'db.html', '資料庫'], ['query', 'query.html', '查詢']];
     const h = document.createElement('header');
     h.className = 'topbar';
@@ -234,10 +252,20 @@
    * 每頁進入點：導覽列 -> 檢查設定 -> Data Store 讀表 -> render(store)
    * @param {object} o { active, tables, optional, render(store) }
    */
+  /** metadata 裡最新的 last_updated（匯入程式寫的時間），顯示到分鐘 */
+  function lastUpdated(store) {
+    const t = (store.meta || []).map((r) => String(r.last_updated || '')).filter(Boolean).sort().pop();
+    if (!t) return '';
+    const d = new Date(t);
+    if (isNaN(d)) return t.slice(0, 16).replace('T', ' ');
+    const p2 = (n) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}`;
+  }
+
   function mountFooter() {
     const f = document.createElement('footer');
     f.className = 'site-foot';
-    f.innerHTML = `<div class="wrap">非官方網站，與 NBA 及各球隊無關，僅供資料庫系統課堂作業展示。${imagesOn() ? '球員照片與隊徽連結自 NBA 官方網站，版權屬 NBA 及各球隊。' : ''}數據來源 NBA.com 統計資料、Basketball-Reference。</div>`;
+    f.innerHTML = `<div class="wrap">非官方網站，與 NBA 及各球隊無關，僅供資料庫系統課堂作業展示。${imagesOn() ? '球員照片與隊徽連結自 NBA 官方網站，版權屬 NBA 及各球隊。' : ''}數據來源 NBA.com 統計資料、Basketball-Reference。<span class="upd"></span></div>`;
     document.body.appendChild(f);
   }
 
@@ -284,7 +312,9 @@
     }
     const src = Object.values(store.sources);
     const n = (s) => src.filter((x) => x === s).length;
-    setStatus(`${c.season}｜${Math.round(performance.now() - t0)} ms｜快取 ${n('cache')} 張、網路 ${n('network')} 張${n('stale-cache') ? `、離線舊快取 ${n('stale-cache')} 張` : ''}｜${store.client.requests} 次請求`);
+    const upd = lastUpdated(store);
+    if (upd) { const f = document.querySelector('.site-foot .upd'); if (f) f.textContent = `資料最後更新 ${upd}。`; }
+    setStatus(`${c.season}｜${upd ? `資料更新 ${upd}｜` : ''}${Math.round(performance.now() - t0)} ms｜快取 ${n('cache')} 張、網路 ${n('network')} 張${n('stale-cache') ? `、離線舊快取 ${n('stale-cache')} 張` : ''}｜${store.client.requests} 次請求`);
     booted = true;
     if (useSb) sandboxBar(applySandbox(store), o.active);
     NBA.store = store; // 方便在 Console 查資料
@@ -330,7 +360,7 @@
   };
   /** 頭像：有 pid 就放官方大頭照，底下墊名字縮寫 + 球隊色（照片載不到就看到縮寫） */
   function avatar(name, team, size = 36, pid) {
-    const img = imagesOn() && realId(pid) ? `<img src="${IMG.face(pid)}" alt="" loading="lazy" onerror="this.remove()">` : '';
+    const img = imagesOn() && realId(pid) ? `<img src="${IMG.face(pid)}" alt="" loading="lazy" onload="this.parentNode.classList.add('ok')" onerror="this.remove()">` : '';
     return `<span class="avatar" style="width:${size}px;height:${size}px;font-size:${Math.round(size * 0.38)}px;background:${teamColor(team)}" aria-hidden="true">${esc(initials(name))}${img}</span>`;
   }
   /** 大張球員照（球員頁、今日之星）；載不到就整塊移除，由外層版面決定要不要留位置 */
@@ -348,5 +378,5 @@
   /** 今日之星等卡片：球隊色底 */
   const tint = (team) => ` style="--tc:${teamColor(team)}"`;
 
-  NBA.ui = { tint, headshot, teamLogo, imagesOn, avatar, teamColor, TEAM_COLOR, sandboxId, setSandbox, applySandbox, sandboxBar, seasonOfDate, SANDBOX_TABLES, boot, config, esc, fmt, age, link, matchup, statLine, shooting, param, go, table, setStatus, GAME_TYPE, STATUS, isNil };
+  NBA.ui = { numUnits, tint, headshot, teamLogo, imagesOn, avatar, teamColor, TEAM_COLOR, sandboxId, setSandbox, applySandbox, sandboxBar, seasonOfDate, SANDBOX_TABLES, boot, config, esc, fmt, age, link, matchup, statLine, shooting, param, go, table, setStatus, GAME_TYPE, STATUS, isNil };
 })();

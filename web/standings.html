@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>戰績 - NBA 資料整理系統</title>
-<link rel="preload" href="fonts/big-shoulders-display-latin-800-normal.woff2" as="font" type="font/woff2" crossorigin>
-<meta name="theme-color" content="#12203a">
+<link rel="preload" href="fonts/barlow-condensed-latin-800-normal.woff2" as="font" type="font/woff2" crossorigin>
+<meta name="theme-color" content="#101c32">
 <link rel="stylesheet" href="css/app.css">
 </head>
 <body>
@@ -62,8 +62,8 @@ function render(store) {
       ui.table(document.getElementById('tbl-' + c), [
         { key: 'rank', label: '#', num: true, render: (r) => `${r.rank}${r.seed && SEED[r.seed][0] ? ` <span class="badge ${SEED[r.seed][1]}">${SEED[r.seed][0]}</span>` : ''}` },
         { key: 'team', label: '球隊', value: (r) => r.team.abbr, render: (r) => teamCell(r.team) },
-        { key: 'wins', label: '勝', num: true }, { key: 'losses', label: '敗', num: true },
-        { key: 'pct', label: '勝率', num: true, fmt: (v) => (v === null ? '-' : v.toFixed(3).replace(/^0/, '')) },
+        { key: 'wins', label: '勝', num: true, strong: true }, { key: 'losses', label: '敗', num: true, strong: true },
+        { key: 'pct', label: '勝率', num: true, strong: true, fmt: (v) => (v === null ? '-' : v.toFixed(3).replace(/^0/, '')) },
         { key: 'gb', label: '勝差', num: true, fmt: (v) => (v ? v.toFixed(1) : '-') },
         { key: 'home', label: '主場', value: (r) => r.home[0], render: (r) => wl(r.home) },
         { key: 'away', label: '客場', value: (r) => r.away[0], render: (r) => wl(r.away) },

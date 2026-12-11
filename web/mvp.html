@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MVP 排行 - NBA 資料整理系統</title>
-<link rel="preload" href="fonts/big-shoulders-display-latin-800-normal.woff2" as="font" type="font/woff2" crossorigin>
-<meta name="theme-color" content="#12203a">
+<link rel="preload" href="fonts/barlow-condensed-latin-800-normal.woff2" as="font" type="font/woff2" crossorigin>
+<meta name="theme-color" content="#101c32">
 <link rel="stylesheet" href="css/app.css">
 </head>
 <body>
@@ -40,7 +40,7 @@ function render(store) {
   const card = (r) => `<div class="star"${ui.tint(r.team)}>${ui.headshot(r.player_id)}
       <div class="rank">第 ${r.rank} 名・分數 ${f2(r.score)}${r.vote ? `・實際投票第 ${r.vote.rank}` : ''}</div>
       <div class="name">${link.player(store, r.player_id)} <span class="muted">${esc(r.team.abbr)}</span></div>
-      <div class="big">${fmt.n1(r.per.pts)} 分 ${fmt.n1(r.per.reb)} 籃板 ${fmt.n1(r.per.ast)} 助攻</div>
+      <div class="big">${ui.numUnits(`${fmt.n1(r.per.pts)} 分 ${fmt.n1(r.per.reb)} 籃板 ${fmt.n1(r.per.ast)} 助攻`)}</div>
       <div class="sub">BPM ${fmt.n1(r.bpm)}（${sg(r.parts.bpm)}）・球隊 ${r.teamRecord[0]}-${r.teamRecord[1]}（${sg(r.parts.win)}）・得分（${sg(r.parts.ppg)}）</div>
       <div class="sub"><span class="badge ${STATUS[r.status][1]}">${STATUS[r.status][0]}</span> 符合門檻 ${r.elig} 場${r.status === 'possible' ? `・球隊還剩 ${r.left} 場` : ''}</div></div>`;
 

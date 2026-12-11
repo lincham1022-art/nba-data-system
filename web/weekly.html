@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>每週最佳 - NBA 資料整理系統</title>
-<link rel="preload" href="fonts/big-shoulders-display-latin-800-normal.woff2" as="font" type="font/woff2" crossorigin>
-<meta name="theme-color" content="#12203a">
+<link rel="preload" href="fonts/barlow-condensed-latin-800-normal.woff2" as="font" type="font/woff2" crossorigin>
+<meta name="theme-color" content="#101c32">
 <link rel="stylesheet" href="css/app.css">
 </head>
 <body>
@@ -39,7 +39,7 @@ function render(store) {
   const winner = (r, label) => (r ? `<div class="star"${ui.tint(r.team)}>${ui.headshot(r.player_id)}
       <div class="rank">${label}每週最佳</div>
       <div class="name">${link.player(store, r.player_id)} <span class="muted">${esc(r.team.abbr)}</span></div>
-      <div class="big">${esc(line(r))}</div>
+      <div class="big">${ui.numUnits(line(r))}</div>
       <div class="sub">${r.gp} 場・球隊這週 ${r.wins}-${r.losses}・Game Score 平均 ${fmt.n1(r.gmsc)}・真實命中率 ${fmt.pct(r.ts_pct)}</div>
       <div class="sub">最佳一場：${esc(md(r.best.date))} ${ui.matchup(store, r.best)} ${link.game(r.best.game_id, `${esc(ui.statLine(r.best))}`)}</div></div>`
     : `<div class="star"><div class="rank">${label}每週最佳</div><div class="muted">這週沒有球員出賽達 ${minGames} 場</div></div>`);

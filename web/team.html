@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>球隊 - NBA 資料整理系統</title>
-<link rel="preload" href="fonts/big-shoulders-display-latin-800-normal.woff2" as="font" type="font/woff2" crossorigin>
-<meta name="theme-color" content="#12203a">
+<link rel="preload" href="fonts/barlow-condensed-latin-800-normal.woff2" as="font" type="font/woff2" crossorigin>
+<meta name="theme-color" content="#101c32">
 <link rel="stylesheet" href="css/app.css">
 </head>
 <body>
@@ -54,7 +54,7 @@ function render(store) {
   el.innerHTML = `
     <section>
       <div class="toolbar">
-        <div class="team-head grow">
+        <div class="team-head grow"${ui.tint(team)}>
           ${ui.imagesOn() ? ui.teamLogo(team, 64) : `<div class="badge-big" style="background:${color}">${esc(team.abbr)}</div>`}
           <div><h1 style="margin:0">${esc(team.city)} ${esc(team.name)}</h1>
             <div class="muted">${esc(CONF[team.raw.conference] || team.raw.conference || '')}・${esc(team.raw.division || '')} 組${head ? `・總教練 ${esc(head.name)}` : ''}</div></div>

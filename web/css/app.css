@@ -277,189 +277,375 @@ label.chip.via { background: #f6f7f9; }
   .scoreboard .score { font-size: 30px; }
 }
 
+
 /* =====================================================================
- * 設計層（12/10）：球場節目單風格
- *   深藍 --ink 當骨架、球的橘色只用在「目前位置」與焦點；數字用窄體 Big Shoulders Display
- *   區塊不再包白卡片：用粗橫線開頭分段，數據磚改成無框大數字
- *   比分卡做成計分板（整站唯一的深色區塊）
+ * 設計系統（12/11）：數據優先，美式籃球為輔
+ *   遠看有籃球識別（深藍導覽、粗標題、英文眉標、比分牌、球員卡），近看是乾淨的數據系統
+ *   三層強度：
+ *     第一層 標題 - 深藍導覽、英文眉標 + 粗中文標題、短橘線
+ *     第二層 摘要與人物 - 比分牌、之星、MVP、球隊頁首、交易球隊面板（照片、隊色只用在這層）
+ *     第三層 資料與操作 - 表格、篩選、表單、檢查結果、說明（白底、深字、等寬數字、不裝飾）
+ *   色彩：午夜藍 #101C32、紙白 #F5F3EE、籃球橘 #F36A21（只在目前位置、排序欄、眉標）、墨黑 #14171C、冷灰 #697386、分隔線 #D9DDDF
+ *   字體：中文與內文用系統黑體（正黑體／Noto Sans TC）；英文窄體 Barlow Condensed 只用在眉標、比分、摘要大數字
  * ===================================================================== */
-@font-face { font-family: "Big Shoulders Display"; font-weight: 700; font-display: swap; src: url(../fonts/big-shoulders-display-latin-700-normal.woff2) format("woff2"); }
-@font-face { font-family: "Big Shoulders Display"; font-weight: 800; font-display: swap; src: url(../fonts/big-shoulders-display-latin-800-normal.woff2) format("woff2"); }
+@font-face { font-family: "Barlow Condensed"; font-weight: 700; font-display: swap; src: url(../fonts/barlow-condensed-latin-700-normal.woff2) format("woff2"); }
+@font-face { font-family: "Barlow Condensed"; font-weight: 800; font-display: swap; src: url(../fonts/barlow-condensed-latin-800-normal.woff2) format("woff2"); }
 :root {
-  --ink: #12203a; --ink-2: #2b3a57; --paper: #ffffff; --floor: #f2f3f5;
-  --ball: #ee6a24; --win: #1f8a5b; --loss: #c8402f;
-  --line: #dde1e7; --muted: #5c677a; --text: #12203a;
-  --accent: #12203a; --accent-soft: #eef1f6; --ok: #1f8a5b; --bad: #c8402f; --warn: #a15c07; --top: #12203a;
-  --num: "Big Shoulders Display", "Segoe UI", Arial, "Microsoft JhengHei", sans-serif;
+  --night: #101c32; --night-2: #1c2b48; --night-line: #2c3b5a;
+  --paper: #f5f3ee; --white: #fff; --head: #ebe8e1;
+  --ball: #f36a21; --ball-ink: #b84a0e; /* 橘色字在淺底要用深一階才看得清楚 */
+  --ink: #14171c; --grey: #5f6878; --grey-2: #697386; --line: #d9dddf; --line-2: #c3c8cd; --row: #e7e9eb;
+  --ok: #1e7a46; --ok-bg: #e4f2e9; --bad: #b4321f; --bad-bg: #f9e5e1; --warn: #8a5100; --warn-bg: #fbecd5;
+  /* 舊變數對應到新系統（各頁 inline style 還在用） */
+  --bg: var(--paper); --card: var(--white); --text: var(--ink); --muted: var(--grey); --accent: var(--night); --accent-soft: #e8ecf3; --top: var(--night);
+  --display: "Barlow Condensed", "Arial Narrow", "Segoe UI", "Microsoft JhengHei", sans-serif;
 }
-body { background: var(--paper); font-size: 14.5px; }
-a { color: var(--ink); text-decoration: underline; text-decoration-color: #b9c1cd; text-underline-offset: 3px; }
+body { background: var(--paper); color: var(--ink); font-size: 15px; line-height: 1.55; }
+a { color: var(--night); text-decoration: underline; text-decoration-color: var(--line-2); text-underline-offset: 3px; }
 a:hover { text-decoration-color: var(--ball); }
 :focus-visible { outline: 2px solid var(--ball); outline-offset: 2px; }
-h1 { font-size: 26px; font-weight: 800; letter-spacing: -.01em; }
-h2 { font-size: 19px; font-weight: 800; margin: 0 0 14px; }
+.muted { color: var(--grey); font-size: 12.5px; }
+td, .num { font-variant-numeric: tabular-nums; }
 
-/* 導覽列：目前頁面用橘色底線 */
-.topbar { background: var(--ink); }
-.topbar .wrap { max-width: 1600px; height: 54px; gap: 18px; }
-@media (max-width: 1440px) and (min-width: 641px) { .topbar .brand { display: none; } }
-.topbar .brand { font-size: 16px; letter-spacing: .02em; text-decoration: none; }
-.topbar nav { gap: 2px; align-self: stretch; scrollbar-width: thin; scrollbar-color: #3b4b6b transparent; }
-.topbar nav a { color: #b8c2d3; border-radius: 0; padding: 0 9px; display: flex; align-items: center; border-bottom: 3px solid transparent; border-top: 3px solid transparent; text-decoration: none; }
+/* ---------- 第一層：導覽列（轉播台） ---------- */
+.topbar { background: var(--night); border-bottom: 1px solid #000; }
+.topbar .wrap { max-width: 1600px; height: 56px; gap: 20px; padding: 0 20px; }
+.topbar .brand { font-size: 16px; font-weight: 900; letter-spacing: .03em; text-decoration: none; }
+.topbar nav { gap: 0; align-self: stretch; scrollbar-width: thin; scrollbar-color: var(--night-line) transparent; }
+.topbar nav a { color: #b9c3d6; font-size: 14.5px; padding: 0 10px; display: flex; align-items: center; border-radius: 0; text-decoration: none;
+  border-top: 3px solid transparent; border-bottom: 3px solid transparent; }
 .topbar nav a:hover { background: transparent; color: #fff; }
-.topbar nav a.on { background: transparent; color: #fff; border-bottom-color: var(--ball); font-weight: 700; }
-.topbar button.ghost, .topbar .sandbox-btn, .topbar select.season-pick { border-radius: 4px; border-color: #3b4b6b; color: #d7deea; background: transparent; text-decoration: none; }
-.topbar select.season-pick option { color: var(--ink); }
+.topbar nav a.on { background: transparent; color: #fff; font-weight: 700; border-bottom-color: var(--ball); }
+/* 右側控制列：一個框裡的幾個控制，不像一排預設按鈕 */
+.topbar .tools { gap: 0; border: 1px solid var(--night-line); border-radius: 3px; height: 34px; overflow: hidden; }
+.topbar .tools > * { height: 100%; border: 0 !important; border-radius: 0 !important; border-left: 1px solid var(--night-line) !important; background: transparent;
+  color: #d5dcea; font-size: 13px; padding: 0 12px; display: flex; align-items: center; text-decoration: none; }
+.topbar .tools > :first-child { border-left: 0 !important; }
+.topbar .tools > :hover { background: var(--night-2); color: #fff; }
+.topbar .sandbox-btn.on { background: var(--ball); color: var(--ink); font-weight: 800; }
+.topbar .sandbox-btn.on:hover { background: #ff8a4a; color: var(--ink); }
+.topbar select.season-pick { width: auto; font-weight: 600; }
+.topbar select.season-pick option { color: var(--ink); background: #fff; }
+@media (max-width: 1440px) and (min-width: 641px) { .topbar .brand { display: none; } }
 
-/* 版面：不包卡片，用粗線分段 */
-main { max-width: 1240px; padding: 20px 20px 80px; gap: 36px; }
-section, .card { background: transparent; border: 0; border-top: 3px solid var(--ink); border-radius: 0; padding: 14px 0 0; }
-#content { display: grid; gap: 36px; }
-section section, .card .card { border-top-width: 1px; border-top-color: var(--line); }
-.settings { background: var(--floor); border-top-color: var(--ball); padding: 16px; }
-.status { color: #8a93a3; margin-bottom: -24px; }
-.status.bad { margin-bottom: 0; }
+/* ---------- 版面 ---------- */
+main { max-width: 1280px; padding: 18px 24px 72px; gap: 30px; }
+#content { display: grid; gap: 30px; }
+section, .card { background: transparent; border: 0; border-top: 3px solid var(--night); border-radius: 0; padding: 14px 0 0; }
+section section, .card .card { border-top: 1px solid var(--line-2); }
+.status { font-size: 12.5px; color: var(--grey); min-height: 18px; margin-bottom: -16px; }
+.status.bad { margin-bottom: 0; background: #fff; border: 1px solid var(--line); border-left: 4px solid var(--bad); border-radius: 2px; color: var(--bad); }
+.note { font-size: 13px; color: var(--grey); line-height: 1.6; }
+.settings { background: #fff; border: 1px solid var(--line); border-top: 3px solid var(--ball); padding: 16px; }
 
-/* 按鈕、輸入 */
-button, .btn { border-radius: 4px; background: var(--ink); border-color: var(--ink); font-weight: 600; }
-button:hover:not(:disabled) { background: var(--ink-2); border-color: var(--ink-2); }
-button.ghost { color: var(--ink); background: transparent; border-color: #c3cad5; font-weight: 500; }
-button.ghost:hover:not(:disabled) { background: var(--floor); border-color: var(--ink); color: var(--ink); }
-a.btnlink { border-radius: 4px; border-color: #c3cad5; color: var(--ink); text-decoration: none; }
-a.btnlink:hover { background: var(--floor); border-color: var(--ink); }
-input, select { border-radius: 4px; border-color: #c9cfd8; }
-input:focus, select:focus { border-color: var(--ink); outline: none; box-shadow: 0 0 0 2px rgba(238, 106, 36, .35); }
-.tabs { gap: 0; border-bottom: 1px solid var(--line); }
-.tabs button { background: transparent; color: var(--muted); border: 0; border-bottom: 3px solid transparent; border-radius: 0; padding: 8px 14px; margin-bottom: -1px; }
-.tabs button:hover:not(:disabled) { background: transparent; color: var(--ink); border-color: transparent; border-bottom-color: #c3cad5; }
-.tabs button.on, .tabs button.on:hover:not(:disabled) { background: transparent; color: var(--ink); font-weight: 700; border-bottom-color: var(--ball); }
+/* ---------- 第一層：頁面標題（英文眉標 + 粗中文標題） ---------- */
+h1 { font-size: 30px; font-weight: 900; letter-spacing: .01em; line-height: 1.2; white-space: nowrap; min-width: max-content; }
+.toolbar h1 { min-width: max-content; }
+main h1::before { content: var(--eyebrow, none); display: block; font: 700 15px/1 var(--display); letter-spacing: .14em; color: var(--ball-ink);
+  padding-left: 24px; margin-bottom: 7px; background: linear-gradient(var(--ball), var(--ball)) left center / 16px 3px no-repeat; }
+body[data-page=daily] { --eyebrow: "DAILY LEADERS"; }
+body[data-page=weekly] { --eyebrow: "PLAYER OF THE WEEK"; }
+body[data-page=standings] { --eyebrow: "STANDINGS"; }
+body[data-page=team] { --eyebrow: "TEAM PROFILE"; }
+body[data-page=mvp] { --eyebrow: "MVP RACE"; }
+body[data-page=player] { --eyebrow: "PLAYER INDEX"; }
+body[data-page=player] .profile h1 { --eyebrow: "PLAYER DOSSIER"; }
+body[data-page=compare] { --eyebrow: "HEAD TO HEAD"; }
+body[data-page=status] { --eyebrow: "AVAILABILITY REPORT"; }
+body[data-page=coach] { --eyebrow: "COACHING STAFF"; }
+body[data-page=salary] { --eyebrow: "CAP SHEET"; }
+body[data-page=trade] { --eyebrow: "TRADE LAB"; }
+body[data-page=db] { --eyebrow: "DATA VAULT"; }
+body[data-page=query] { --eyebrow: "STAT FINDER"; }
+body[data-page=edit] { --eyebrow: "SANDBOX"; }
+h2 { font-size: 19px; font-weight: 800; margin: 0 0 12px; }
+h2 .muted { font-weight: 400; }
+/* 區塊小標（英文輔助，中文是主要名稱） */
+.kicker { display: block; font: 700 13px/1 var(--display); letter-spacing: .14em; color: var(--grey); margin-bottom: 5px; }
 
-/* 表格：深色粗底線的表頭、數字等寬 */
-.tablewrap { border: 0; border-radius: 0; }
-table { font-size: 13.5px; }
-th { background: var(--paper); color: var(--ink); font-size: 12px; font-weight: 700; border-bottom: 2px solid var(--ink); }
-th.sortable:hover { background: var(--floor); }
-th.asc, th.desc { box-shadow: inset 0 -3px 0 var(--ball); }
-th.asc::after, th.desc::after { color: var(--ball); }
-td { border-bottom-color: #e8ebef; }
-tbody tr:hover { background: #f6f7f9; }
-tbody tr.on { background: #fff3ea; }
-tfoot td { background: var(--floor); border-top: 2px solid var(--ink); }
-td a, .asset a { text-decoration: none; font-weight: 600; }
+/* ---------- 第三層：按鈕、表單 ---------- */
+button, .btn { height: 34px; padding: 0 14px; border-radius: 3px; background: var(--night); border: 1px solid var(--night); color: #fff; font-weight: 700; font-size: 14px; letter-spacing: .02em; }
+button:hover:not(:disabled) { background: var(--night-2); border-color: var(--night-2); }
+button.ghost { background: #fff; color: var(--night); border-color: var(--line-2); font-weight: 600; }
+button.ghost:hover:not(:disabled) { background: #fff; border-color: var(--night); color: var(--night); }
+button.sm, button.small { height: 28px; padding: 0 10px; font-size: 12.5px; }
+button.danger { background: #fff; color: var(--bad); border-color: #e2b3aa; }
+button.danger:hover:not(:disabled) { background: var(--bad-bg); border-color: var(--bad); color: var(--bad); }
+button.danger.armed, button.danger.armed:hover:not(:disabled) { background: var(--bad); border-color: var(--bad); color: #fff; }
+button:disabled { opacity: .4; }
+a.btnlink { height: 28px; display: inline-flex; align-items: center; padding: 0 10px; font-size: 12.5px; font-weight: 600; border: 1px solid var(--line-2); border-radius: 3px; color: var(--night); background: #fff; text-decoration: none; }
+a.btnlink:hover { background: #fff; border-color: var(--night); }
+input, select { height: 34px; padding: 0 10px; border: 1px solid var(--line-2); border-radius: 3px; background: #fff; color: var(--ink); font-size: 14px; }
+input[type=checkbox], input[type=radio] { height: auto; accent-color: var(--night); }
+input:focus, select:focus { outline: none; border-color: var(--night); box-shadow: 0 0 0 3px rgba(243, 106, 33, .28); }
+label { font-size: 12.5px; color: var(--grey); font-weight: 600; }
+.tabs { gap: 0; border-bottom: 1px solid var(--line-2); margin-bottom: 14px; }
+.tabs button { height: 38px; background: transparent; color: var(--grey); border: 0; border-bottom: 3px solid transparent; border-radius: 0; padding: 0 16px; margin-bottom: -1px; font-weight: 600; }
+.tabs button:hover:not(:disabled) { background: transparent; color: var(--ink); border-color: transparent; border-bottom-color: var(--line-2); }
+.tabs button.on, .tabs button.on:hover:not(:disabled) { background: transparent; color: var(--ink); font-weight: 800; border-bottom-color: var(--ball); }
+
+/* ---------- 第三層：表格（數據年鑑） ---------- */
+.tablewrap { background: #fff; border: 1px solid var(--line); border-radius: 2px; }
+table { font-size: 14px; }
+th { background: var(--head); color: var(--ink); font-size: 13px; font-weight: 700; padding: 8px 10px; border-bottom: 2px solid var(--night); }
+td { padding: 7px 10px; border-bottom: 1px solid var(--row); }
+th.sortable:hover { background: #e2ded5; }
+th.asc, th.desc { background: #e2ded5; box-shadow: inset 0 -3px 0 var(--ball); }
+th.asc::after, th.desc::after { color: var(--ball-ink); }
+td.sorted { background: rgba(243, 106, 33, .045); }
+td.strong { font-weight: 700; }
+tbody tr:hover { background: #f8f6f1; }
+tbody tr:hover td.sorted { background: rgba(243, 106, 33, .08); }
+tbody tr.on { background: #fdf0e7; }
+tfoot td { background: var(--head); border-top: 2px solid var(--night); font-weight: 700; }
+td a { color: var(--ink); font-weight: 600; text-decoration: none; }
 td a:hover { text-decoration: underline; text-decoration-color: var(--ball); }
+/* 資料列裡的頭像只是辨識用：不鋪隊色 */
+td .avatar { background: #e6e3dc !important; color: var(--ink); }
+.empty { background: #fff; border: 1px dashed var(--line-2); border-radius: 2px; padding: 16px 18px; color: var(--grey); font-size: 14px; text-align: left; }
+.empty::before { content: "—"; color: var(--ball); font-weight: 800; margin-right: 8px; }
+.tablewrap .empty { border: 0; }
 
-/* 大數字：窄體 */
-.star .big, .leader .v, .leaders .ld .v, .chip .v, .tile .v, .scoreboard .score, .scoreboard .team .abbr, .team-head .badge-big, .verdict .big {
-  font-family: var(--num); font-weight: 800; letter-spacing: .01em;
-}
+.abbr-note { margin-top: 6px; font-size: 12.5px; color: var(--grey); line-height: 1.7; }
+.abbr-note b { font: 700 13px var(--display); letter-spacing: .04em; color: var(--ink); }
 
-/* 數據磚：拿掉外框，直線分隔 */
-.tiles, .leaders, .impact { gap: 0; }
-.tile, .leader, .leaders .ld { border: 0; border-left: 1px solid var(--line); border-radius: 0; padding: 4px 18px 6px; background: transparent; }
-.tile:hover { background: var(--floor); }
-.tile .v, .leader .v, .leaders .ld .v { font-size: 40px; line-height: 1.05; }
-.tile .k, .leader .k, .leaders .ld .k { font-size: 12.5px; }
-.chip { border: 0; border-left: 1px solid var(--line); border-radius: 0; padding: 2px 14px; text-align: left; }
-.chip .v { font-size: 28px; line-height: 1.1; }
-.facts b { font-size: 16px; }
+/* 標籤（運動資訊標籤：方正、短字） */
+.badge { display: inline-flex; align-items: center; height: 20px; padding: 0 7px; border-radius: 2px; font-size: 12px; font-weight: 700; line-height: 1;
+  background: #e8ecf3; color: var(--night); white-space: nowrap; vertical-align: middle; }
+.badge.ok { background: var(--ok-bg); color: var(--ok); }
+.badge.bad { background: var(--bad-bg); color: var(--bad); }
+.badge.po { background: var(--warn-bg); color: var(--warn); }
+.badge.big { height: 30px; padding: 0 12px; font-size: 15px; }
+.badge.tier-under_cap { background: var(--ok-bg); color: var(--ok); }
+.badge.tier-over_cap { background: #eceef1; color: #4a5263; }
+.badge.tier-tax { background: var(--warn-bg); color: var(--warn); }
+.badge.tier-first_apron { background: #fde1cc; color: #9a3c00; }
+.badge.tier-second_apron { background: var(--bad-bg); color: var(--bad); }
 
-/* 今日之星：第一名放大 */
-.stars { gap: 0; }
-.star { border: 0; border-left: 1px solid var(--line); border-radius: 0; background: transparent; padding: 4px 20px 8px; }
-.star:first-child { border-left: 0; padding-left: 0; }
-.star .rank { font-size: 12.5px; }
-.star .name { font-size: 18px; }
-.star .name a { text-decoration: none; }
-.star .big { font-size: 30px; line-height: 1.05; margin: 8px 0 4px; }
-.star:first-child .big { color: var(--ball); }
+/* 訊息、檢查結果：白底 + 左色條，成功／失敗／警告／資訊分得開 */
+.notice, .errs li { background: #fff; border: 1px solid var(--line); border-left: 4px solid var(--grey-2); border-radius: 2px; color: var(--ink); }
+.notice { padding: 10px 14px; font-size: 14px; }
+.notice.ok, .notice.bad, .notice.info, .errs li.ok, .errs li.bad, .errs li.warn { background: #fff; }
+.notice.ok, .errs li.ok { border-left-color: var(--ok); color: var(--ok); }
+.notice.bad, .errs li.bad { border-left-color: var(--bad); color: var(--bad); }
+.notice.info { border-left-color: var(--night); color: var(--night); }
+.errs { gap: 6px; }
+.errs li { padding: 7px 12px; font-size: 14px; }
+.errs li.warn { border-left-color: #d48a12; color: var(--warn); }
+.errs code { font: 700 13px var(--display); letter-spacing: .06em; opacity: 1; margin-right: 8px; }
 
-/* 比分卡＝計分板 */
-.games-grid { grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 8px; }
-.game-card { background: var(--ink); color: #fff; border: 0; border-radius: 6px; padding: 12px 14px 10px; text-decoration: none; }
-.game-card:hover { border: 0; background: var(--ink-2); text-decoration: none; }
-.game-card .line { align-items: baseline; }
-.game-card .line > span:last-child { font-family: var(--num); font-size: 26px; line-height: 1.15; font-weight: 800; }
+/* 沙盒（模擬資料）標示：清楚但不是警報 */
+.sandbox-bar { background: #fff; border: 1px solid var(--line); border-left: 4px solid var(--ball); border-radius: 2px; padding: 8px 14px; font-size: 14px; margin-bottom: 0; }
+.sandbox-bar .sb-tag { font: 800 13px/1 var(--display); letter-spacing: .12em; background: var(--ball); color: var(--ink); padding: 4px 7px; border-radius: 2px; }
+.sandbox-bar.off { border-left-color: var(--line-2); }
+.edited { background: #fdf0e7; }
+
+/* ---------- 第二層：摘要數字 ---------- */
+.tiles, .leaders, .impact { gap: 12px; }
+.tile, .leader, .leaders .ld { background: #fff; border: 1px solid var(--line); border-top: 3px solid var(--night); border-radius: 2px; padding: 10px 14px 12px; }
+.tile:hover { border-color: var(--line); border-top-color: var(--ball); }
+button.tile { height: auto; display: block; width: 100%; background: #fff; color: var(--ink); font-weight: 400; letter-spacing: 0; text-align: left; font-size: 14px; }
+button.tile:hover:not(:disabled) { background: #fff; border-color: var(--line); border-top-color: var(--ball); }
+button.tile.bad:hover:not(:disabled) { border-top-color: var(--bad); }
+.tile .k, .leader .k, .leaders .ld .k { font-size: 13px; color: var(--grey); font-weight: 600; }
+.tile .v, .leader .v, .leaders .ld .v { font: 800 40px/1.05 var(--display); letter-spacing: .01em; margin: 4px 0 2px; }
+.tile.bad { border-top-color: var(--bad); } .tile.bad .v { color: var(--bad); }
+.tile.warn { border-top-color: #d48a12; } .tile.warn .v { color: var(--warn); }
+.chips { gap: 0; }
+.chip { border: 0; border-left: 1px solid var(--line-2); border-radius: 0; padding: 2px 16px; text-align: left; min-width: 84px; }
+.chip:first-child { border-left: 0; padding-left: 0; }
+.chip .k { font-size: 12.5px; color: var(--grey); font-weight: 600; }
+.chip .v { font: 800 32px/1.1 var(--display); }
+label.chip { border: 1px solid var(--line-2); border-radius: 3px; padding: 3px 9px; min-width: 0; font-size: 13px; }
+.facts div { font-size: 12.5px; }
+.facts b { font-size: 16px; font-weight: 700; }
+/* 「大數字 + 小單位」：ui.numUnits() 把數字包成 <b> */
+.nu b { font: 800 1em/1 var(--display); letter-spacing: .01em; }
+.nu { font-size: 15px; font-weight: 600; }
+.nu b { font-size: 2.4em; margin-right: 3px; }
+
+/* ---------- 第二層：比分牌 ---------- */
+.games-grid { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; }
+.game-card { background: var(--night); color: #fff; border: 0; border-radius: 3px; padding: 10px 14px 9px; text-decoration: none; border-top: 3px solid var(--night-line); }
+.game-card:hover { background: var(--night-2); border-top-color: var(--ball); text-decoration: none; }
+.game-card .line { align-items: center; }
+.game-card .line > span:first-child { display: inline-flex; align-items: center; gap: 8px; font-weight: 700; font-size: 15px; }
+.game-card .line > span:last-child { font: 800 30px/1.15 var(--display); }
 .game-card .win { color: #fff; }
 .game-card .lose { color: #8796b0; }
-.game-card .tags { color: #8796b0; }
 .game-card .muted { color: inherit; opacity: .7; }
-.game-card .badge { background: rgba(255, 255, 255, .12); color: #fff; }
+.game-card .tags { color: #9aa8c0; font-size: 12px; margin-top: 4px; border-top: 1px solid var(--night-line); padding-top: 5px; }
+.game-card .badge { background: rgba(255, 255, 255, .14); color: #fff; }
+.scoreboard { background: var(--night); color: #fff; border-radius: 3px; padding: 20px 18px; }
+.scoreboard .team .abbr { font: 800 44px/1 var(--display); letter-spacing: .02em; }
+.scoreboard .team .full, .scoreboard .mid { color: #9aa8c0; }
+.scoreboard .score { font: 800 76px/1 var(--display); color: #fff; }
+.scoreboard .lose .score, .scoreboard .lose .abbr { color: #7d8ba5; }
+.scoreboard .logo { display: flex; justify-content: center; margin-bottom: 6px; }
 
-/* 單場計分板 */
-.scoreboard .score { font-size: 64px; line-height: 1; }
-.scoreboard .team .abbr { font-size: 40px; }
+/* ---------- 第二層：球員卡（只在之星、MVP 前三、每週最佳） ---------- */
+.stars { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px; }
+body[data-page=daily] .stars, body[data-page=mvp] .stars { grid-template-columns: 1.35fr 1fr 1fr; counter-reset: rk; }
+.star, .star:first-child { position: relative; isolation: isolate; overflow: hidden; min-height: 200px; border: 0; border-radius: 3px; color: #fff;
+  padding: 16px 18px 16px; padding-right: clamp(130px, 40%, 210px);
+  background: linear-gradient(115deg, var(--tc, var(--night)) 0%, color-mix(in srgb, var(--tc, var(--night)) 40%, var(--night)) 55%, var(--night) 100%); }
+.star > * { position: relative; z-index: 2; }
+.star .headshot { position: absolute; z-index: 1; right: -28px; bottom: 0; height: 82%; width: auto; max-width: 58%; object-fit: contain; object-position: bottom right;
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 30%); mask-image: linear-gradient(to right, transparent 0, #000 30%); }
+/* 排名大數字（低對比，只在之星、MVP） */
+body[data-page=daily] .star, body[data-page=mvp] .star { counter-increment: rk; }
+body[data-page=daily] .star::after, body[data-page=mvp] .star::after { content: counter(rk); position: absolute; z-index: 0; left: 8px; bottom: -34px;
+  font: 800 190px/1 var(--display); color: rgba(255, 255, 255, .07); pointer-events: none; }
+.star .rank { font-size: 13px; color: rgba(255, 255, 255, .78); font-weight: 600; }
+.star .name { font-size: 19px; font-weight: 800; margin-top: 2px; }
+.star .name a, .star a { color: #fff; text-decoration: none; }
+.star .sub, .star .muted { color: rgba(255, 255, 255, .78); text-shadow: 0 1px 6px rgba(0, 0, 0, .5); }
+.star .big { margin: 10px 0 6px; color: #fff; text-shadow: 0 1px 12px rgba(0, 0, 0, .35); word-break: keep-all; font-size: 14px; font-weight: 600; }
+.star .big b { font-size: 32px; }
+.star .badge { background: rgba(255, 255, 255, .16); color: #fff; }
+body[data-page=daily] .star:first-child, body[data-page=mvp] .star:first-child { min-height: 230px; box-shadow: inset 0 -4px 0 var(--ball); }
+body[data-page=daily] .star:first-child .big b, body[data-page=mvp] .star:first-child .big b { font-size: 46px; }
+body[data-page=daily] .star:first-child .name, body[data-page=mvp] .star:first-child .name { font-size: 23px; }
 
-/* 標籤 */
-.badge { border-radius: 3px; background: var(--floor); color: var(--ink); font-weight: 600; }
+/* 沒有人選的卡（例如這週還沒人打滿 2 場）：縮成一般的空狀態，不留大片深色 */
+.star:not(:has(.big)), .star:first-child:not(:has(.big)) { min-height: 0; background: #fff; color: var(--grey); border: 1px dashed var(--line-2); padding-right: 18px; box-shadow: none; }
+.star:not(:has(.big)) .rank, .star:not(:has(.big)) .sub, .star:not(:has(.big)) .muted { color: var(--grey); text-shadow: none; }
+.star:not(:has(.big))::after { content: none !important; }
+body[data-page=mvp] .star .big b { font-size: 30px; }
+body[data-page=mvp] .star:first-child .big b { font-size: 40px; }
 
-/* 球隊頁、頭像 */
-.team-head .badge-big { border-radius: 6px; font-size: 24px; width: 64px; height: 64px; }
-.games-strip { gap: 2px; }
-.games-strip a { width: 12px; height: 26px; border-radius: 1px; }
-.games-strip .w { background: var(--win); } .games-strip .l { background: var(--loss); } .games-strip .u { background: #e3e6eb; }
+/* 各項最佳（獎項榜）：大數字 + 球員 */
+.leader .who-row, .leaders .ld .who-row { font-size: 14px; }
 
-/* 沙盒提示保留黃色（要一眼看出不是真實資料） */
-.sandbox-bar { border-radius: 4px; }
-
-h1, .toolbar h1 { white-space: nowrap; min-width: max-content; }
-@media (max-width: 640px) {
-  /* 導覽列分兩行：上面工具、下面可左右滑的頁面 */
-  .topbar .wrap { flex-wrap: wrap; height: auto; row-gap: 0; padding-top: 8px; }
-  .topbar .tools { margin-left: auto; }
-  .topbar nav { order: 2; flex: 1 1 100%; height: 40px; margin: 4px -10px 0; padding: 0 4px; scrollbar-width: none; }
-  .topbar nav::-webkit-scrollbar { display: none; }
-  h1, .toolbar h1, .toolbar h1.grow { white-space: normal; min-width: 0; flex: 1 1 100%; }
-  main { padding: 14px 14px 64px; gap: 28px; }
-  #content { gap: 28px; }
-  .topbar .wrap { gap: 10px; padding: 0 10px; }
-  .tile .v, .leader .v, .leaders .ld .v { font-size: 30px; }
-  .star { border-left: 0; border-top: 1px solid var(--line); padding: 10px 0; }
-  .star:first-child { border-top: 0; }
-  .tile, .leader, .leaders .ld { padding: 4px 12px 6px; }
-  .scoreboard .score { font-size: 44px; }
-  .scoreboard .team .abbr { font-size: 28px; }
-}
-@media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; } }
-
-/* ===== 球員照片、隊徽（12/10，連官方 CDN；載不到自動退回縮寫） ===== */
+/* ---------- 頭像、隊徽 ---------- */
 .avatar { position: relative; overflow: hidden; }
+.avatar.ok { color: transparent; }
 .avatar img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 8%; transform: scale(1.25); transform-origin: 50% 0; }
 .tlogo { position: relative; display: inline-flex; align-items: center; justify-content: center; flex: none; vertical-align: middle;
   border-radius: 50%; background: var(--tc); color: #fff; font-weight: 800; letter-spacing: -.02em; overflow: hidden; }
 .tlogo img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 .tlogo.ok { background: transparent; color: transparent; border-radius: 0; }
-.game-card .tlogo.ok { background: rgba(255, 255, 255, .92); border-radius: 50%; }
-.game-card .tlogo.ok img { inset: 3px; width: calc(100% - 6px); height: calc(100% - 6px); }
-.game-card .line > span:first-child { display: inline-flex; align-items: center; gap: 6px; }
-.scoreboard .logo { display: flex; justify-content: center; margin-bottom: 4px; }
+.game-card .tlogo.ok, .scoreboard .tlogo.ok { background: rgba(255, 255, 255, .94); border-radius: 50%; }
+.game-card .tlogo.ok img, .scoreboard .tlogo.ok img { inset: 12%; width: 76%; height: 76%; }
+.who-row { gap: 9px; }
 
-/* 今日之星、MVP、每週最佳：球隊色底 + 球員照 */
-.stars { gap: 10px; }
-.star, .star:first-child { position: relative; overflow: hidden; min-height: 190px; border: 0; border-radius: 6px; padding: 16px 18px; padding-right: clamp(130px, 40%, 210px); color: #fff;
-  background: linear-gradient(115deg, var(--tc, var(--ink)) 0%, color-mix(in srgb, var(--tc, var(--ink)) 45%, var(--ink)) 55%, var(--ink) 100%); }
-.star > * { position: relative; z-index: 1; }
-.star .headshot { position: absolute; z-index: 0; right: -28px; bottom: 0; height: 82%; width: auto; max-width: 58%; object-fit: contain; object-position: bottom right;
-  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 30%); mask-image: linear-gradient(to right, transparent 0, #000 30%); }
-.star .sub { text-shadow: 0 1px 6px rgba(0, 0, 0, .5); }
-.star .rank, .star .sub, .star .muted { color: rgba(255, 255, 255, .72); }
-.star a { color: #fff; text-decoration-color: rgba(255, 255, 255, .4); }
-.star .name a { text-decoration: none; }
-.star .big, .star:first-child .big { word-break: keep-all; font-size: 25px; color: #fff; text-shadow: 0 1px 12px rgba(0, 0, 0, .35); }
-.star .badge { background: rgba(255, 255, 255, .16); color: #fff; }
-.star:first-child { box-shadow: inset 0 -4px 0 var(--ball); }
+/* ---------- 球隊頁首 ---------- */
+.team-head { gap: 18px; padding-left: 16px; border-left: 8px solid var(--tc, var(--night)); }
+.team-head .badge-big { border-radius: 3px; font: 800 26px var(--display); width: 72px; height: 72px; }
+.team-head h1 { font-size: 34px; }
+.games-strip { gap: 2px; }
+.games-strip a { width: 12px; height: 26px; border-radius: 1px; }
+.games-strip .w { background: var(--ok); } .games-strip .l { background: var(--bad); } .games-strip .u { background: #dcd9d1; }
 
-/* 球員頁大頭照 */
-.profile-photo { width: 200px; aspect-ratio: 1040 / 760; border-radius: 6px; overflow: hidden; flex: none;
-  background: linear-gradient(160deg, var(--tc, var(--ink)), var(--ink)); display: flex; align-items: flex-end; justify-content: center; }
+/* ---------- 球員個人頁 ---------- */
+.profile { gap: 20px 28px; }
+.profile .who h1 { font-size: 36px; }
+.profile-photo { width: 220px; aspect-ratio: 1040 / 760; border-radius: 3px; overflow: hidden; flex: none;
+  background: linear-gradient(160deg, var(--tc, var(--night)), var(--night)); display: flex; align-items: flex-end; justify-content: center; }
 .profile-photo .headshot { width: 100%; height: auto; display: block; }
 .profile-photo:not(:has(img)) { display: none; }
+.facts { gap: 10px 22px; }
+.facts > div { border-top: 1px solid var(--line-2); padding-top: 6px; }
 
-.site-foot { border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; }
-.site-foot .wrap { max-width: 1240px; margin: 0 auto; padding: 16px 20px 28px; }
+/* ---------- 球員比較 ---------- */
+.cmp-slot { background: #fff; border: 1px solid var(--line); border-top-width: 4px; border-radius: 2px; }
+.radar text { font-size: 12px; fill: var(--grey); }
+.radar-tip { border-radius: 2px; border-color: var(--line-2); box-shadow: 0 4px 14px rgba(16, 28, 50, .14); }
 
-@media (max-width: 640px) {
-  .star, .star:first-child { padding-right: 128px; min-height: 170px; border-top: 0; }
-  .star .headshot { height: 62%; right: -30px; }
-  .profile-photo { width: 140px; }
-  .scoreboard .logo .tlogo { width: 44px !important; height: 44px !important; }
+/* ---------- 模擬交易 ---------- */
+.file-tags { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.file-tags > span { display: inline-flex; align-items: baseline; gap: 8px; background: #fff; border: 1px solid var(--line-2); border-left: 3px solid var(--night); border-radius: 2px; padding: 5px 10px; font-size: 14px; font-weight: 700; }
+.file-tags i { font: 700 12px/1 var(--display); letter-spacing: .12em; color: var(--grey); font-style: normal; }
+.sides { gap: 14px; }
+.trade-team { background: #fff; border: 1px solid var(--line); border-top: 4px solid var(--tc, var(--night)); border-radius: 2px; padding: 0; }
+.trade-team .tt-head { display: flex; align-items: center; gap: 12px; padding: 12px 14px 10px; border-bottom: 1px solid var(--line); }
+.trade-team .tt-head label { flex: 1; min-width: 0; }
+.trade-team .tt-head select { width: 100%; font-weight: 700; font-size: 15px; }
+.trade-team .tt-sum { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px; padding: 8px 14px; background: #faf9f6; border-bottom: 1px solid var(--line); font-size: 13px; color: var(--grey); }
+.trade-team .tt-sum b { font: 800 24px/1 var(--display); color: var(--ink); margin-right: 3px; }
+.asset-list { border: 0; border-radius: 0; max-height: 440px; }
+.asset-list h3 { background: var(--head); color: var(--ink); font-size: 12.5px; font-weight: 700; padding: 6px 14px; border-bottom: 1px solid var(--line-2); }
+.asset-row { border-bottom: 1px solid var(--row); }
+.asset { grid-template-columns: 18px 32px minmax(0, 1fr) auto; gap: 4px 10px; padding: 7px 14px; }
+.asset .ava { grid-row: 1 / 3; grid-column: 2; }
+.asset .nm { font-weight: 700; font-size: 14.5px; grid-column: 3; }
+.asset .sal { grid-column: 4; font-size: 14px; font-weight: 600; }
+.asset .sub { grid-column: 3 / 5; font-size: 12px; gap: 4px; }
+.asset.pick { grid-template-columns: 18px minmax(0, 1fr) auto; }
+.asset.pick .nm { grid-column: 2; font-weight: 600; }
+.asset .sub .badge { height: 18px; font-size: 11.5px; font-weight: 600; padding: 0 5px; background: transparent; border: 1px solid currentColor; }
+.asset .sub .badge.bad { color: #a7412f; } .asset .sub .badge.po { color: var(--warn); }
+.asset-row:hover { background: #faf9f6; }
+.asset-row.on { background: color-mix(in srgb, var(--tc, var(--night)) 7%, #fff); box-shadow: inset 4px 0 0 var(--tc, var(--night)); }
+.asset-row.on .nm { color: var(--ink); }
+.asset-row .dest { padding: 0 14px 8px 74px; font-size: 13px; }
+.asset-row .dest select { height: 28px; }
+.asset input[type=checkbox] { width: 16px; height: 16px; accent-color: var(--tc, var(--night)); }
+.trade-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; font-size: 14px; }
+.trade-bar b { font: 800 22px/1 var(--display); }
+#pv.breakdown { background: #fff; border: 1px solid var(--line); border-top: 3px solid var(--night); padding: 14px 16px 16px; }
+#pv .tablewrap { border-color: var(--row); }
+.verdict { gap: 12px; }
+.verdict .big { font-size: 15px; }
+.history-row { grid-template-columns: auto minmax(0, 1fr); column-gap: 14px; padding: 10px 0 10px 12px; border-bottom: 1px solid var(--row); border-left: 3px solid var(--line-2); margin-bottom: 6px; background: #fff; }
+.history-row.ok { border-left-color: var(--ok); } .history-row.bad { border-left-color: var(--bad); }
+.history-row .hr-when { font: 700 15px/1.3 var(--display); letter-spacing: .04em; color: var(--grey); min-width: 86px; }
+.history-row .hr-when b { display: block; color: var(--ink); font-size: 18px; }
+.history-row .hr-msg { grid-column: 2; }
+.history-row > div:first-child:not(.hr-when) { grid-column: 1 / -1; }
+
+/* ---------- 教練團 ---------- */
+.coach-card { background: #fff; border: 1px solid var(--line); border-top: 3px solid var(--tc, var(--night)); border-radius: 2px; }
+.coach-card .nm { font-size: 18px; font-weight: 800; }
+
+/* ---------- 薪資空間 ---------- */
+.paybar { height: 12px; background: #e6e3dc; border-radius: 1px; }
+.paybar .fill { border-radius: 1px; background: #8c96a6; }
+.paybar .fill.tier-under_cap { background: #5e9e77; }
+.paybar .fill.tier-tax { background: #d69a2d; }
+.paybar .fill.tier-first_apron { background: #d9742b; }
+.paybar .fill.tier-second_apron { background: #b4321f; }
+.paybar .mk { width: 2px; }
+.paybar.big { height: 22px; border-radius: 1px; }
+.paybar.big .fill { border-radius: 1px; }
+.lines .ln { font-size: 14px; }
+.lines .ln b { font-size: 12.5px; }
+
+/* ---------- 資料庫、查詢 ---------- */
+pre.code { background: #fff; border: 1px solid var(--line); border-radius: 2px; font-size: 13px; }
+.er { border-radius: 2px; border-color: var(--line); }
+.qsec { border-bottom: 1px solid var(--row); }
+.qsec > b { font: 800 15px/1 var(--display); letter-spacing: .14em; color: var(--night); }
+label.chip.via { background: #faf9f6; }
+
+/* ---------- 頁尾：資料來源、更新時間 ---------- */
+.site-foot { border-top: 3px solid var(--night); background: #ece9e2; color: var(--grey); font-size: 12.5px; }
+.site-foot .wrap { max-width: 1280px; margin: 0 auto; padding: 14px 24px 28px; }
+
+/* ---------- 手機 ---------- */
+@media (max-width: 900px) {
+  body[data-page=daily] .stars, body[data-page=mvp] .stars { grid-template-columns: 1fr; }
 }
+@media (max-width: 640px) {
+  main { padding: 14px 14px 64px; gap: 24px; }
+  #content { gap: 24px; }
+  h1 { font-size: 25px; white-space: normal; min-width: 0; }
+  h1, .toolbar h1, .toolbar h1.grow { min-width: 0; flex: 1 1 100%; }
+  .topbar .wrap { flex-wrap: wrap; height: auto; row-gap: 0; padding: 8px 10px 0; gap: 10px; }
+  .topbar .tools { margin-left: auto; }
+  .topbar .tools > * { padding: 0 9px; font-size: 12.5px; }
+  .topbar nav { order: 2; flex: 1 1 100%; height: 42px; margin: 6px -10px 0; padding: 0 4px; scrollbar-width: none; }
+  .topbar nav::-webkit-scrollbar { display: none; }
+  .tile .v, .leader .v, .leaders .ld .v { font-size: 32px; }
+  .star, .star:first-child { padding-right: 128px; min-height: 170px; }
+  .star .headshot { height: 62%; right: -30px; }
+  body[data-page=daily] .star:first-child .big b, body[data-page=mvp] .star:first-child .big b { font-size: 38px; }
+  .profile-photo { width: 150px; }
+  .profile .who h1 { font-size: 28px; }
+  .scoreboard .score { font-size: 48px; }
+  .scoreboard .team .abbr { font-size: 30px; }
+  .scoreboard .logo .tlogo { width: 44px !important; height: 44px !important; }
+  .asset-row .dest { padding-left: 14px; }
+  .file-tags > span { font-size: 13px; }
+}
+@media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; transition: none !important; } }

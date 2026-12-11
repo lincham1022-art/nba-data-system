@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>每日最佳 - NBA 資料整理系統</title>
-<link rel="preload" href="fonts/big-shoulders-display-latin-800-normal.woff2" as="font" type="font/woff2" crossorigin>
-<meta name="theme-color" content="#12203a">
+<link rel="preload" href="fonts/barlow-condensed-latin-800-normal.woff2" as="font" type="font/woff2" crossorigin>
+<meta name="theme-color" content="#101c32">
 <link rel="stylesheet" href="css/app.css">
 </head>
 <body>
@@ -47,7 +47,7 @@ function render(store) {
       <div class="rank">第 ${n} 名・Game Score ${fmt.n1(r.gmsc)}</div>
       <div class="name">${link.player(store, r.player_id)}</div>
       <div class="sub">${ui.matchup(store, r)}・${link.game(r.game_id, `${r.result} ${r.teamScore}-${r.oppScore}`)}</div>
-      <div class="big">${esc(ui.statLine(r))}</div>
+      <div class="big">${ui.numUnits(ui.statLine(r))}</div>
       <div class="sub">${esc(ui.shooting(r))}・${fmt.n1(r.minutes)} 分鐘・+/- ${fmt.signed(r.plus_minus)}</div></div>`;
 
   const LEAD = [['pts', '得分'], ['reb', '籃板'], ['ast', '助攻'], ['stl', '抄截'], ['blk', '阻攻'], ['fg3m', '三分命中']];

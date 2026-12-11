@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>模擬交易 - NBA 資料整理系統</title>
-<link rel="preload" href="fonts/big-shoulders-display-latin-800-normal.woff2" as="font" type="font/woff2" crossorigin>
-<meta name="theme-color" content="#12203a">
+<link rel="preload" href="fonts/barlow-condensed-latin-800-normal.woff2" as="font" type="font/woff2" crossorigin>
+<meta name="theme-color" content="#101c32">
 <link rel="stylesheet" href="css/app.css">
 </head>
 <body>
@@ -79,7 +79,7 @@ function resultHtml(store, ruleMap) {
   const submitted = d.trade_id !== undefined
     ? `<span class="muted">已寫入 trade_id ${esc(d.trade_id)}（${d.status === 'approved' ? 'approved：陣容已更新' : 'rejected：只留下紀錄，陣容不變'}）</span>`
     : '<span class="muted">只檢查，沒有寫入</span>';
-  return `<section><div class="verdict"><h2 style="margin:0">後端結果</h2>${head}${submitted}<span class="muted">${d.ms ?? ''} ms</span></div>
+  return `<section><div class="verdict"><h2 style="margin:0"><span class="kicker">VERDICT</span>後端結果</h2>${head}${submitted}<span class="muted">${d.ms ?? ''} ms</span></div>
     ${d.summary ? `<div style="margin:8px 0">${esc(d.summary)}</div>` : ''}
     ${issueList(d.errors, d.warnings)}
     <div style="margin-top:10px">${teamsTable(store, d.teams || [], ruleMap, (kind, id) => {
@@ -145,20 +145,23 @@ function render(store) {
   const panel = (idx) => {
     const tid = sel.teams[idx], a = T.teamAssets(store, state, tid);
     const payroll = a.players.reduce((x, p) => x + (p.salary || 0), 0);
-    const row = (kind, id, nm, sal, sub) => {
+    const team = store.team(tid);
+    const row = (kind, id, nm, sal, sub, ava) => {
       const on = sel.assets.has(`${kind}:${id}`);
-      return `<div class="asset-row ${on ? 'on' : ''}" data-row="${kind}:${id}"><label class="asset"><input type="checkbox" data-from="${tid}" data-kind="${kind}" value="${id}" ${on ? 'checked' : ''}>
-        <span class="nm">${nm}</span><span class="sal">${sal}</span>${sub ? `<span class="sub">${sub}</span>` : ''}</label><div class="dest">${destHtml(kind, id)}</div></div>`;
+      return `<div class="asset-row ${on ? 'on' : ''}" data-row="${kind}:${id}"><label class="asset ${kind}"><input type="checkbox" data-from="${tid}" data-kind="${kind}" value="${id}" ${on ? 'checked' : ''}>
+        ${ava ? `<span class="ava">${ava}</span>` : ''}<span class="nm">${nm}</span><span class="sal">${sal}</span>${sub ? `<span class="sub">${sub}</span>` : ''}</label><div class="dest">${destHtml(kind, id)}</div></div>`;
     };
-    return `<section><div class="side-head"><label>${SLOT[idx]}隊（勾選要送出的球員與選秀權）<select data-slot="${idx}">${teams.map((t) =>
+    // 球隊面板：隊徽 + 隊名（選單）+ 頂端細色帶；選取的列用隊色細邊
+    return `<section class="trade-team"${ui.tint(team)}><div class="tt-head">${ui.teamLogo(team, 40)}<label>${SLOT[idx]}隊・勾選要送出的球員與選秀權<select data-slot="${idx}">${teams.map((t) =>
       `<option value="${t}" ${t === tid ? 'selected' : ''}>${teamLabel(store, t)}</option>`).join('')}</select></label>
       ${sel.teams.length > 2 ? `<button class="ghost small" data-remove="${idx}" title="把這隊移出交易">移除</button>` : ''}</div>
-      <div class="side-sum muted">${a.players.length} 人・${short(payroll)} ${tierBadge(T.payrollTier(ruleMap, payroll))}</div>
+      <div class="tt-sum"><span><b>${a.players.length}</b>人</span><span>合約薪資 <b>${short(payroll)}</b></span>${tierBadge(T.payrollTier(ruleMap, payroll))}</div>
       <div class="asset-list"><h3>球員（薪資高到低）</h3>${a.players.map((p) => row('player', p.player_id, esc(p.player.name),
-        p.salary === null ? '<span class="muted">無合約</span>' : money(p.salary), `${esc(p.player.position || '')} ${badges(p.player_id)}`)).join('')
+        p.salary === null ? '<span class="muted">無合約</span>' : money(p.salary), `${esc(p.player.position || '')} ${badges(p.player_id)}`,
+        ui.avatar(p.player.name, team, 32, p.player_id))).join('')
         || '<div class="empty">沒有球員</div>'}
         <h3>選秀權</h3>${a.picks.map((p) => row('pick', p.pick_id, esc(T.pickLabel(store, p, tid)), '', '')).join('')
-        || '<div class="empty" style="padding:10px">沒有選秀權</div>'}</div></section>`;
+        || '<div class="empty">沒有選秀權</div>'}</div></section>`;
   };
 
   const addBar = () => {
@@ -185,25 +188,29 @@ function render(store) {
         ${list.length ? `<label>情境<select id="f-sid">${list.map((s) => `<option value="${s.scenario_id}" ${s.scenario_id === sid ? 'selected' : ''}>#${s.scenario_id} ${esc(s.name)}（${esc(fmt.date(s.base_date))}）</option>`).join('')}</select></label>` : ''}
         ${state ? `<button class="danger ${armed === 'reset' ? 'armed' : ''}" id="btn-reset"${dis(noGas || busy, '要先設定 Apps Script 網址')}>${armed === 'reset' ? '再按一次確定重置' : '一鍵重置'}</button>` : ''}
       </div>
-      <div class="toolbar" style="margin-top:10px">
-        <label>新情境名稱<input id="n-name" value="交易截止後" style="width:180px"></label>
-        <label>base_date（複製這天的真實陣容）<input type="date" id="n-date" value="${defDate}" min="${dates[0] || ''}" max="${store.latestDate()}"></label>
-        <button id="btn-create"${dis(noGas || busy, '要先設定 Apps Script 網址')}>${busy === 'create' ? '建立中…' : '建立情境'}</button>
-      </div>
+
+      ${state ? `<div class="file-tags"><span><i>SCENARIO</i>#${sid} ${esc(state.name)}</span><span><i>SEASON</i>${esc(store.season)}</span>
+        <span><i>BASE DATE</i>${esc(fmt.date(base))}</span><span><i>ROSTER</i>${teams.length} 隊・${state.roster.size} 人</span>
+        <span><i>TRADES</i>${state.trades.length} 筆</span></div>` : ''}
       ${otherSeasons.length ? `<div class="muted" style="margin-top:6px">其他球季還有 ${all.length - list.length} 個情境（${otherSeasons.map(esc).join('、')}），右上角切換球季才會列出。</div>` : ''}
       ${noGas ? '<div class="notice bad" style="margin-top:10px">還沒設定 Apps Script 網址，只能看資料，不能建立情境或送出交易。右上角「設定」填入 …/exec 網址。</div>' : ''}
       ${notice ? `<div class="notice ${notice.cls}" style="margin-top:10px">${esc(notice.text)}</div>` : ''}
       <div class="note">${state ? `情境 #${sid}「${esc(state.name)}」：${state.roster.size} 位球員、${teams.length} 隊，陣容複製自 ${esc(fmt.date(base))} 的真實陣容；傷病、禁賽與犯規標示以該日計算${nEdits ? `，<b>並套用這個情境的 ${nEdits} 筆傷病／犯規修改</b>（<a href="status.html?sid=${sid}&tab=edits">看修改</a>）` : `（可到<a href="status.html?sid=${sid}">狀態看板</a>修改這個情境的傷病、犯規）`}。` : '還沒有情境：先建立一個。真實資料不會被動到，所有模擬交易只寫在情境自己的表裡。'}
         規則：${ruleText}（league_rules 可改；多方交易每隊用自己的總換入對總換出）。${R.SECOND_APRON ? '' : '<b>league_rules 還沒有 SALARY_CAP／FIRST_APRON／SECOND_APRON，稅線規則不會檢查。</b>'}</div>
+      <div class="toolbar new-scen" style="margin-top:14px"><span class="kicker" style="flex-basis:100%;margin:0">NEW SCENARIO</span>
+        <label>新情境名稱<input id="n-name" value="交易截止後" style="width:180px"></label>
+        <label>base_date（複製這天的真實陣容）<input type="date" id="n-date" value="${defDate}" min="${dates[0] || ''}" max="${store.latestDate()}"></label>
+        <button id="btn-create"${dis(noGas || busy, '要先設定 Apps Script 網址')}>${busy === 'create' ? '建立中…' : '建立情境'}</button>
+      </div>
     </section>
-    ${state ? `<section class="toolbar">${sel.teams.length} 隊交易　${addBar()}</section>
+    ${state ? `<section class="trade-bar"><span><b>${sel.teams.length}</b> 隊交易</span>${addBar()}</section>
     <div class="sides">${sel.teams.map((_, i) => panel(i)).join('')}</div>
-    <section id="pv"></section>
+    <section id="pv" class="breakdown"></section>
     <div id="res">${resultHtml(store, ruleMap)}</div>
-    <section><h2>這個情境的交易紀錄</h2>${state.trades.length ? state.trades.slice().reverse().map((t) =>
-      `<div class="history-row"><div><span class="badge ${t.status === 'approved' ? 'ok' : 'bad'}">${t.status === 'approved' ? '通過' : '擋下'}</span>
-        <b>#${t.trade_id}</b> <span class="muted">${esc(fmt.date(t.trade_date))}</span> ${esc(T.describeTrade(store, state, t))}</div>
-        ${t.message ? `<div class="muted">${esc(t.message)}</div>` : ''}</div>`).join('') : '<div class="empty">還沒有交易</div>'}</section>` : ''}`;
+    <section><h2><span class="kicker">TRADE LOG</span>這個情境的交易紀錄</h2>${state.trades.length ? state.trades.slice().reverse().map((t) =>
+      `<div class="history-row ${t.status === 'approved' ? 'ok' : 'bad'}"><div class="hr-when"><b>#${t.trade_id}</b>${esc(fmt.date(t.trade_date))}</div>
+        <div><span class="badge ${t.status === 'approved' ? 'ok' : 'bad'}">${t.status === 'approved' ? '通過' : '擋下'}</span> ${esc(T.describeTrade(store, state, t))}</div>
+        ${t.message ? `<div class="muted hr-msg">${esc(t.message)}</div>` : ''}</div>`).join('') : '<div class="empty">還沒有交易：在上面選好兩隊要交換的球員或選秀權，按「送出交易」後會記在這裡。</div>'}</section>` : ''}`;
 
   /* ----- 事件 ----- */
   const run = async (key, fn) => {
@@ -267,7 +274,7 @@ function render(store) {
     const pv = T.preview(store, state, ruleMap, sel);
     const can = pv.ready && !busy && !noGas;
     const why = noGas ? '要先設定 Apps Script 網址' : '先選要交換的資產';
-    document.getElementById('pv').innerHTML = `<h2>即時試算</h2>
+    document.getElementById('pv').innerHTML = `<h2><span class="kicker">TRADE BREAKDOWN</span>即時試算</h2>
       ${pv.ready ? teamsTable(store, pv.teams, ruleMap, (kind, id) => { const a = sel.assets.get(`${kind}:${id}`); return a ? a.from : 0; }) : '<div class="empty">勾選各隊要送出的球員或選秀權</div>'}
       ${pv.ready || pv.errors.length ? issueList(pv.errors, pv.warnings) + (pv.errors.length ? '' : '<ul class="errs"><li class="ok">✔ 人數、薪資配對與稅線規則都符合</li></ul>') : ''}
       <div class="toolbar" style="margin-top:12px">
