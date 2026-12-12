@@ -150,20 +150,24 @@ async function render(store) {
     document.getElementById('run').onclick = async () => {
       const btn = document.getElementById('run'), res = document.getElementById('res');
       btn.disabled = true;
+      let loading = null;
       try {
         const t0 = performance.now();
-        res.innerHTML = '<div class="muted">讀第 1 列（欄位名稱）…</div>';
+        // 讀全部的表要 10~30 秒：放空心入網載入動畫（沒有動畫檔就退回文字）
+        res.innerHTML = NBA.motion ? '' : '<div class="muted">讀第 1 列（欄位名稱）…</div>';
+        loading = NBA.motion ? NBA.motion.loader(res, { title: '完整性檢查', text: '讀第 1 列（欄位名稱）…', rows: 4 }) : null;
         const headers = await readHeaders(store, names);
-        res.innerHTML = '<div class="muted">讀資料…</div>';
+        if (loading) loading.text('讀資料…（所有表，大約 10~30 秒）'); else res.innerHTML = '<div class="muted">讀資料…</div>';
         const loaded = names.filter((n) => headers[n]);
         await store.load([], { optional: loaded.filter((n) => n !== 'metadata') });
+        if (loading) { loading.stop(); loading = null; }
         const t1 = performance.now();
         const get = (n) => (n === 'metadata' ? store.meta : headers[n] ? store.rows(n) : null);
         const scope = (n) => (n === 'metadata' ? '*' : store._plan(n).scope);
         const items = integrity(get, scope);
         checkResult = { headers, items, readMs: t1 - t0, checkMs: performance.now() - t1,
           rows: loaded.reduce((s, n) => s + (get(n) || []).length, 0) };
-      } catch (e) { res.innerHTML = `<div class="notice bad">${esc(e.message)}</div>`; btn.disabled = false; return; }
+      } catch (e) { if (loading) loading.stop(); res.innerHTML = `<div class="notice bad">${esc(e.message)}</div>`; btn.disabled = false; return; }
       render(store);
     };
     if (checkResult) drawCheck(document.getElementById('res'), store, checkResult);

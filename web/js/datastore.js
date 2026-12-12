@@ -233,7 +233,8 @@
     }
 
     async _batchGet(ranges) {
-      if (!(this.sheetId && this.apiKey) && this.gasUrl) return this._gasBatchGet(ranges);
+      // 沒填金鑰，或金鑰已經被 Google 拒絕過 -> 走 Apps Script
+      if ((!(this.sheetId && this.apiKey) || this.keyRejected) && this.gasUrl) return this._gasBatchGet(ranges);
       if (!this.sheetId || !this.apiKey) throw new Error('還沒設定 Apps Script 網址（或試算表 ID + API 金鑰）');
       const q = new URLSearchParams({ valueRenderOption: 'UNFORMATTED_VALUE', dateTimeRenderOption: 'FORMATTED_STRING', key: this.apiKey });
       ranges.forEach((r) => q.append('ranges', r));
@@ -242,7 +243,15 @@
       const text = await res.text();
       this.requests++;
       this.bytes += text.length;
-      if (!res.ok) throw new SheetsError(res.status, text, ranges);
+      if (!res.ok) {
+        // 金鑰無效、被刪、限制了網域 -> 有 Apps Script 網址就自動改走代讀（不讓整站壞掉），之後的請求也不再試金鑰
+        if ([400, 401, 403].includes(res.status) && this.gasUrl && /API[ _]?key|API_KEY|PERMISSION_DENIED|referer/i.test(text)) {
+          this.keyRejected = res.status;
+          if (typeof console !== 'undefined') console.warn('[DataStore] Sheets API 拒絕這把金鑰，改用 Apps Script 讀取：', text.slice(0, 200));
+          return this._gasBatchGet(ranges);
+        }
+        throw new SheetsError(res.status, text, ranges);
+      }
       return (JSON.parse(text).valueRanges || []).map((v) => v.values || []);
     }
 

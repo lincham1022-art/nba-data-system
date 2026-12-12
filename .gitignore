@@ -16,3 +16,5 @@ Thumbs.db
 # 本機設定與執行紀錄（update.py）
 importer/local_settings.json
 importer/logs/
+
+previews/

@@ -778,6 +778,28 @@ test('Apps Script 回報缺分頁：從訊息找出是哪張，其他沙盒表�
   assert.ok(f.calls.length <= 3, JSON.stringify(f.calls));
 });
 
+test('API 金鑰被拒（400 API Key not found）：有 Apps Script 網址就自動改走代讀，之後不再試金鑰', async () => {
+  const gasUrl = 'https://script.google.com/macros/s/TEST/exec';
+  const gas = mockGas(makeSheets());
+  let keyCalls = 0;
+  const f = async (url, init) => {
+    if (String(url).includes('sheets.googleapis.com')) {
+      keyCalls++;
+      return { ok: false, status: 400, text: async () => '{"error":{"code":400,"message":"API Key not found. Please pass a valid API key.","status":"INVALID_ARGUMENT"}}' };
+    }
+    return gas(url, init);
+  };
+  const a = await freshStore();
+  const b = new DataStore({ sheetId: 'SHEET', apiKey: 'BAD', gasUrl, season: '2025-26', cache: memoryCache(), fetchImpl: f });
+  await b.load(TABLES);
+  for (const t of TABLES) assert.deepStrictEqual(b.tables[t], a.store.tables[t], t);
+  assert.strictEqual(b.client.keyRejected, 400);
+  assert.strictEqual(keyCalls, 1, '金鑰被拒一次之後就不再試');
+  // 沒有 Apps Script 網址 -> 照樣報錯
+  const c = new DataStore({ sheetId: 'SHEET', apiKey: 'BAD', season: '2025-26', cache: memoryCache(), fetchImpl: f });
+  await assert.rejects(() => c.load(['games']), /API Key not found/);
+});
+
 (async () => {
   let pass = 0, fail = 0;
   for (const [name, fn] of tests) {

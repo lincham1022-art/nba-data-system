@@ -775,3 +775,42 @@ body[data-page=mvp] .nu { gap: 4px 11px; }
   body[data-page] .nu { gap: 4px 10px; }
   body[data-page] .star, body[data-page] .star:first-child { padding-right: 108px; }
 }
+
+/* =====================================================================
+ * 籃球動態（12/12；js/motion.js）
+ *   開場 .intro - 第一視角切入，全螢幕，結尾淡到紙白後露出頁面；點一下或 Esc 跳過
+ *   載入 .swish-loader - 等表載入時放在內容區，第三層樣式（白底、細線、灰字）
+ * ===================================================================== */
+html.intro-on { overflow: hidden; }
+.intro { position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; overflow: hidden; cursor: pointer;
+  background: #0b1a24; transition: background-color .3s ease, opacity .4s ease; }
+.intro.fading { background: var(--paper); }
+.intro.out { opacity: 0; pointer-events: none; }
+/* 16:10 畫面蓋滿；直式手機最多左右各裁掉約 21%，球的路線仍完整，上下留深色 */
+.intro-cv { display: block; width: min(max(100vw, 160vh), 170vw); aspect-ratio: 16 / 10; height: auto; }
+.intro-title { position: absolute; left: clamp(24px, 8vw, 128px); right: clamp(24px, 8vw, 128px); top: 50%; transform: translateY(calc(-50% + 12px));
+  opacity: 0; transition: opacity .3s ease, transform .3s ease; color: var(--night); border-top: 2px solid var(--night); padding-top: 22px; }
+.intro.titled .intro-title { opacity: 1; transform: translateY(-50%); }
+.intro-title .intro-eb { display: block; font: 700 15px/1 var(--display); letter-spacing: .14em; color: var(--ball-ink);
+  padding-left: 24px; background: linear-gradient(var(--ball), var(--ball)) left center / 16px 3px no-repeat; }
+.intro-title .intro-eb:empty { display: none; }
+.intro-title b { display: block; font-size: clamp(34px, 6vw, 56px); font-weight: 800; letter-spacing: -.02em; line-height: 1.15; margin-top: 12px; }
+.intro-title small { display: block; margin-top: 6px; color: var(--grey); font-size: 13px; }
+.intro-skip { position: absolute; right: 20px; bottom: 20px; height: 32px; padding: 0 14px; border-radius: 3px; cursor: pointer;
+  background: rgba(16, 28, 50, .45); color: #fff; border: 1px solid rgba(255, 255, 255, .45); font-size: 13px; }
+.intro-skip:hover { background: rgba(16, 28, 50, .7); }
+.intro.fading .intro-skip { background: transparent; color: var(--ink); border-color: var(--line-2); }
+
+.swish-loader { background: #fff; border: 1px solid var(--line); border-top: 3px solid var(--night); border-radius: 2px; padding: clamp(16px, 2.4vw, 28px); }
+.swish-loader .sl-head { display: flex; justify-content: space-between; align-items: baseline; border-bottom: 1px solid var(--line); padding-bottom: 10px; }
+.swish-loader .sl-head strong { font-size: 16px; font-weight: 700; }
+.swish-loader .sl-head span { font: 700 13px/1 var(--display); letter-spacing: .14em; color: var(--grey); }
+.swish-loader .sl-art { max-width: 300px; margin: 6px auto 0; text-align: center; }
+.swish-loader svg { display: block; width: 100%; height: auto; }
+.swish-loader .sl-text { margin: -2px 0 0; color: var(--grey); font-size: 13px; }
+.swish-loader .sl-ghost { margin-top: 16px; }
+.swish-loader .ghost-row { display: grid; grid-template-columns: 1.6fr repeat(2, 1fr); gap: 20%; padding: 9px 0; border-top: 1px solid var(--row); }
+.swish-loader .ghost-row i { height: 5px; background: #e4e6e2; border-radius: 2px; }
+@media (max-width: 640px) { .swish-loader .sl-art { max-width: 245px; } .swish-loader .ghost-row:last-child { display: none; } }
+.status .st-warn { flex-basis: 100%; color: var(--warn); font-size: 13px; }
+.status .st-warn button { margin-left: 6px; height: 26px; }

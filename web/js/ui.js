@@ -8,6 +8,24 @@
   'use strict';
   const NBA = window.NBA = window.NBA || {};
 
+  /* ---------- 籃球動態（js/motion.js）：從 ui.js 同一個資料夾自動載入，各頁不用另外加 <script> ---------- */
+  const motionReady = new Promise((resolve) => {
+    if (NBA.motion) { resolve(NBA.motion); return; }
+    const me = document.currentScript;
+    const sc = document.createElement('script');
+    sc.src = (me && me.src ? me.src.replace(/ui\.js(\?.*)?$/, '') : 'js/') + 'motion.js';
+    sc.onload = () => resolve(NBA.motion || null);
+    sc.onerror = () => resolve(null); // 沒有動畫檔也照常運作
+    document.head.appendChild(sc);
+  });
+  /** 這一頁的中文標題（<title> 的「 - 」前面）與英文眉標（CSS 的 --eyebrow） */
+  function pageLabel() {
+    const title = document.title.split(' - ')[0].trim();
+    let eyebrow = '';
+    try { eyebrow = getComputedStyle(document.body).getPropertyValue('--eyebrow').trim().replace(/^["']|["']$/g, ''); } catch (e) { /* 忽略 */ }
+    return { title, eyebrow: eyebrow === 'none' ? '' : eyebrow };
+  }
+
   /* ---------- 設定 ---------- */
   // 網站預設值：部署 Apps Script 後把 /exec 網址貼在這裡（這不是密碼，公開沒關係；寫入另外要「寫入密碼」）
   const SITE = {
@@ -234,13 +252,18 @@
       `<label>${esc(label)}<input data-k="${k}" value="${esc(ls.get(k))}" placeholder="${esc(ph)}"${k === 'writeKey' ? ' type="password" autocomplete="off"' : ''}></label>`).join('')}</div>
       <div class="muted" style="margin-top:6px">一般只要 Apps Script 網址（網站已內建的話可以留白）。試算表 ID + API 金鑰兩個都填時改成瀏覽器直接讀（較快），試算表要開「知道連結的任何人可檢視」</div>
       <div class="btns"><button data-ui="save">儲存並重新讀取</button><button class="ghost" data-ui="clear">清除快取</button>
-        <button class="ghost" data-ui="images">${imagesOn() ? '不顯示球員照片與隊徽' : '顯示球員照片與隊徽'}</button></div>`;
+        <button class="ghost" data-ui="images">${imagesOn() ? '不顯示球員照片與隊徽' : '顯示球員照片與隊徽'}</button>
+        ${NBA.motion ? `<button class="ghost" data-ui="intro-off">${NBA.motion.introOff() ? '開啟開場動畫' : '關閉開場動畫'}</button>
+        <button class="ghost" data-ui="intro-play">重播開場動畫</button>` : ''}</div>`;
     main.prepend(s);
     s.querySelector('[data-ui=save]').addEventListener('click', () => {
       s.querySelectorAll('input[data-k]').forEach((i) => ls.set(i.dataset.k, i.value.trim()));
       location.reload();
     });
     s.querySelector('[data-ui=images]').addEventListener('click', () => { ls.set('noImages', imagesOn() ? '1' : ''); location.reload(); });
+    const io = s.querySelector('[data-ui=intro-off]'), ip = s.querySelector('[data-ui=intro-play]');
+    if (io) io.addEventListener('click', () => { const off = !NBA.motion.introOff(); NBA.motion.setIntroOff(off); io.textContent = off ? '開啟開場動畫' : '關閉開場動畫'; });
+    if (ip) ip.addEventListener('click', () => NBA.motion.intro(Object.assign({ force: true }, pageLabel())));
     s.querySelector('[data-ui=clear]').addEventListener('click', async (e) => {
       const st = new NBA.DataStore({});
       await st.clearCache().catch(() => {});
@@ -286,6 +309,8 @@
   async function boot(o) {
     mountHeader(o.active);
     mountFooter();
+    // 進站開場：每個分頁只播一次，資料同時在背景讀（不會等動畫）
+    motionReady.then((m) => { if (m) m.intro(pageLabel()); });
     const c = config();
     if (!c.gasUrl && !(c.sheetId && c.apiKey)) {
       toggleSettings(true);
@@ -306,8 +331,18 @@
     const showProgress = () => {
       if (booted) return;
       const wait = [...pending].map((t) => `${names[t] || t}${batches[t] ? `（${batches[t]}）` : ''}`);
-      setStatus(`讀取資料… ${totalTables - pending.size}/${totalTables} 張${wait.length ? `，等待：${wait.slice(0, 4).join('、')}${wait.length > 4 ? ` 等 ${wait.length} 張` : ''}` : ''}`);
+      const msg = `讀取資料… ${totalTables - pending.size}/${totalTables} 張${wait.length ? `，等待：${wait.slice(0, 4).join('、')}${wait.length > 4 ? ` 等 ${wait.length} 張` : ''}` : ''}`;
+      setStatus(msg);
+      if (loading) loading.text(msg);
     };
+    // 等表載入：超過 150ms 才放空心入網（快取命中時一閃而過反而干擾）
+    let loading = null;
+    const loadingTimer = setTimeout(() => {
+      const box = document.getElementById('content');
+      if (booted || !box || !NBA.motion) return;
+      loading = NBA.motion.loader(box, { title: pageLabel().title || '讀取資料', text: document.getElementById('status').textContent });
+    }, 150);
+    const stopLoading = () => { clearTimeout(loadingTimer); if (loading) { loading.stop(); loading = null; } };
     const store = new NBA.DataStore({
       sheetId: c.sheetId, apiKey: c.apiKey, gasUrl: c.gasUrl, season: c.season,
       metaTtl: 10 * 60e3, swr: true, // 10 分鐘內換頁直接用快取；更久的先畫舊的，再到背景檢查有沒有新資料
@@ -321,15 +356,26 @@
       await store.load(o.tables, { optional, fresh });
     } catch (e) {
       console.error(e);
+      stopLoading();
       setStatus('讀取失敗：' + e.message, true);
       return;
     }
+    stopLoading();
     const src = Object.values(store.sources);
     const n = (s) => src.filter((x) => x === s).length;
     const upd = lastUpdated(store);
     if (upd) { const f = document.querySelector('.site-foot .upd'); if (f) f.textContent = `資料最後更新 ${upd}。`; }
     setStatusParts(`${c.season}${upd ? `｜資料更新 ${upd}` : ''}`, `${Math.round(performance.now() - t0)} ms｜快取 ${n('cache')} 張、網路 ${n('network')} 張${n('stale-cache') ? `、離線舊快取 ${n('stale-cache')} 張` : ''}｜${store.client.requests} 次請求`);
     booted = true;
+    if (store.client.keyRejected) {
+      // 設定裡的 API 金鑰被 Google 拒絕，這次已改走 Apps Script；提醒到設定清掉，不然每次都會先失敗一次
+      const st = document.getElementById('status');
+      const warn = document.createElement('span');
+      warn.className = 'st-warn';
+      warn.innerHTML = '設定裡的 Google API 金鑰無效，已改用 Apps Script 讀取（到「設定」把金鑰清空就不會再出現） <button class="ghost sm" data-ui="clear-key">清掉金鑰</button>';
+      st.appendChild(warn);
+      warn.querySelector('[data-ui=clear-key]').addEventListener('click', () => { ls.set('apiKey', ''); location.reload(); });
+    }
     if (useSb) sandboxBar(applySandbox(store), o.active);
     NBA.store = store; // 方便在 Console 查資料
     rerender = () => {
@@ -392,5 +438,5 @@
   /** 今日之星等卡片：球隊色底 */
   const tint = (team) => ` style="--tc:${teamColor(team)}"`;
 
-  NBA.ui = { numUnits, segs, statMain, statExtra, tint, headshot, teamLogo, imagesOn, avatar, teamColor, TEAM_COLOR, sandboxId, setSandbox, applySandbox, sandboxBar, seasonOfDate, SANDBOX_TABLES, boot, config, esc, fmt, age, link, matchup, statLine, shooting, param, go, table, setStatus, GAME_TYPE, STATUS, isNil };
+  NBA.ui = { motionReady, pageLabel, numUnits, segs, statMain, statExtra, tint, headshot, teamLogo, imagesOn, avatar, teamColor, TEAM_COLOR, sandboxId, setSandbox, applySandbox, sandboxBar, seasonOfDate, SANDBOX_TABLES, boot, config, esc, fmt, age, link, matchup, statLine, shooting, param, go, table, setStatus, GAME_TYPE, STATUS, isNil };
 })();
