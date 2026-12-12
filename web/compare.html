@@ -30,6 +30,7 @@ const OPTIONAL = ['player_advanced_stats', 'advanced_metrics', 'roster_stints'];
 const stores = new Map(); // season -> DataStore（已讀完）
 const loading = new Map(); // season -> Promise
 let mainStore = null;
+let cmpLoad = null; // 讀其他賽季時的空心入網載入動畫（每次重畫先收掉舊的）
 function storeFor(season) {
   if (stores.has(season)) return stores.get(season);
   if (!loading.has(season)) {
@@ -46,6 +47,7 @@ const fmtVal = (v, d) => (v === null || v === undefined || Number.isNaN(v) ? '-'
 function render(store) {
   mainStore = store;
   stores.set(store.season, store);
+  if (cmpLoad) { cmpLoad.stop(); cmpLoad = null; }
   const el = document.getElementById('content');
   const seasons = NBA.SEASONS.slice();
   let slots = C.parseSlots(ui.param('p'), seasons, store.season);
@@ -82,7 +84,7 @@ function render(store) {
           <div class="note">${c.pid ? `<a href="#" class="f-prev" data-i="${c.i}">同一人換成前一季 →</a>` : ''}</div>
         </div>`).join('')}</div>
       <datalist id="dl-players"></datalist>
-      ${pending.length ? `<div class="notice info" style="margin-top:10px">讀取 ${pending.map(esc).join('、')} 的資料中…</div>` : ''}
+      ${pending.length ? `<div id="cmp-loading" style="margin-top:10px">${NBA.motion ? '' : `<div class="notice info">讀取 ${pending.map(esc).join('、')} 的資料中…</div>`}</div>` : ''}
     </section>
 
     <section><h2>雷達圖 <span class="muted">百分位（0 = 最差、100 = 最好）</span></h2>
@@ -105,6 +107,8 @@ function render(store) {
     </section>`;
 
   if (ready.length) drawRadar(document.getElementById('radar'), ready);
+  const cl = document.getElementById('cmp-loading');
+  if (cl && NBA.motion) cmpLoad = NBA.motion.loader(cl, { title: '讀取其他賽季', text: `讀取 ${pending.join('、')} 的資料中…`, rows: 2 });
 
   // 事件
   const dl = document.getElementById('dl-players');

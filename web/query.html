@@ -25,6 +25,7 @@ const { TABLES, GROUPS } = NBA.schema;
 
 const EMPTY = (from) => ({ from, joins: [], select: [], where: [], logic: 'and', group: [], aggs: [], having: [], order: [], limit: 100 });
 let spec = null, result = null, busy = false, error = '', ran = '';
+let qLoad = null; // 執行查詢時讀表的空心入網載入動畫
 let STORE = null;
 
 /* 查詢存在網址（?q=...）：可以加書籤、重新整理不會不見 */
@@ -108,6 +109,8 @@ function draw() {
 
 function drawResult() {
   const out = document.getElementById('out');
+  // 讀表中重畫（例如改了條件）：把載入動畫搬到新的結果區，不重新開一個
+  if (busy && qLoad) { out.innerHTML = ''; out.appendChild(qLoad.el); return; }
   if (error) { out.innerHTML = `<div class="notice bad">${esc(error)}</div>`; return; }
   if (!result) { out.innerHTML = '<div class="muted">按「執行查詢」</div>'; return; }
   const r = result;
@@ -130,16 +133,27 @@ function drawResult() {
 
 async function execute() {
   busy = true; error = ''; draw();
+  let loadTimer = 0;
   try {
     const t = TABLES[spec.from];
     const need = [spec.from].concat(spec.joins.map((c) => (t.fk.find((f) => f[0] === c) || [])[1]).filter(Boolean));
+    // 表已在快取就一下子讀完；超過 150ms 才放載入動畫，避免閃一下
+    loadTimer = setTimeout(() => {
+      const out = document.getElementById('out');
+      if (!busy || !out || !NBA.motion) return;
+      out.innerHTML = '';
+      qLoad = NBA.motion.loader(out, { title: '執行查詢', text: `讀取 ${[...new Set(need)].join('、')}…` });
+    }, 150);
     await STORE.load([], { optional: [...new Set(need)] });
+    clearTimeout(loadTimer);
     const missing = need.filter((n) => !STORE.has(n));
     const t0 = performance.now();
     result = Q.run(spec, (n) => STORE.rows(n));
     result.ms = performance.now() - t0;
     if (missing.length) error = `試算表沒有這張表：${missing.join('、')}（結果可能是空的）`;
   } catch (e) { error = e.message; result = null; }
+  clearTimeout(loadTimer);
+  if (qLoad) { qLoad.stop(); qLoad = null; }
   busy = false; ran = JSON.stringify(spec); saveUrl(); draw();
 }
 
