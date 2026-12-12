@@ -155,9 +155,9 @@ function render(store) {
     return `<section class="trade-team"${ui.tint(team)}><div class="tt-head">${ui.teamLogo(team, 40)}<label>${SLOT[idx]}隊・勾選要送出的球員與選秀權<select data-slot="${idx}">${teams.map((t) =>
       `<option value="${t}" ${t === tid ? 'selected' : ''}>${teamLabel(store, t)}</option>`).join('')}</select></label>
       ${sel.teams.length > 2 ? `<button class="ghost small" data-remove="${idx}" title="把這隊移出交易">移除</button>` : ''}</div>
-      <div class="tt-sum"><span><b>${a.players.length}</b>人</span><span>合約薪資 <b>${short(payroll)}</b></span>${tierBadge(T.payrollTier(ruleMap, payroll))}</div>
+      <div class="tt-sum"><span><b>${a.players.filter((p) => p.salary !== null).length}</b>人</span>${a.players.some((p) => p.salary === null) ? `<span class="muted" title="沒有本季合約資料（多半是雙向合約），不佔 15 人名額">＋${a.players.filter((p) => p.salary === null).length} 無合約</span>` : ''}<span>合約薪資 <b>${short(payroll)}</b></span>${tierBadge(T.payrollTier(ruleMap, payroll))}</div>
       <div class="asset-list"><h3>球員（薪資高到低）</h3>${a.players.map((p) => row('player', p.player_id, esc(p.player.name),
-        p.salary === null ? '<span class="muted">無合約</span>' : money(p.salary), `${esc(p.player.position || '')} ${badges(p.player_id)}`,
+        p.salary === null ? '<span class="muted" title="沒有本季合約資料（多半是雙向合約），不佔 15 人名額">無合約・不佔名額</span>' : money(p.salary), `${esc(p.player.position || '')} ${badges(p.player_id)}`,
         ui.avatar(p.player.name, team, 32, p.player_id))).join('')
         || '<div class="empty">沒有球員</div>'}
         <h3>選秀權</h3>${a.picks.map((p) => row('pick', p.pick_id, esc(T.pickLabel(store, p, tid)), '', '')).join('')

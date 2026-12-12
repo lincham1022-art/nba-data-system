@@ -80,7 +80,7 @@
       pk: ['contract_id'], unique: [['player_id', 'season_id']],
       fk: [['player_id', 'players', 'player_id'], ['team_id', 'teams', 'team_id'], ['season_id', 'seasons', 'season_id']],
       checks: [['薪資大於 0', (r) => Number(r.salary) > 0]] },
-    draft_picks: { group: 'money', source: 'import', desc: '選秀權（pick_id = 年份 × 100 + 順位）',
+    draft_picks: { group: 'money', source: 'import', desc: '選秀權（pick_id = 年份 × 100 + 順位；還沒辦的未來 7 屆選秀是年份 × 100 + 序號，各隊自己的首輪、次輪）',
       cols: [['pick_id', 'int', '選秀權 ID'], ['year', 'int', '選秀年'], ['round', 'int', '輪次'], ['original_team_id', 'int', '原屬球隊'], ['current_team_id', 'int', '目前擁有']],
       pk: ['pick_id'], fk: [['original_team_id', 'teams', 'team_id'], ['current_team_id', 'teams', 'team_id']],
       checks: [['輪次 1 或 2', (r) => [1, 2].includes(Number(r.round))]] },

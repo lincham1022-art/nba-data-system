@@ -353,12 +353,14 @@ function checkTrade_(ctx, req) {
   const teamsOut = teams.map((t) => {
     const s = side[t];
     const after = s.before.filter((p) => s.out.indexOf(p) < 0).concat(s.in);
+    // 陣容人數只算有本季合約的球員：沒有合約資料的多半是雙向合約，不佔 15 人名額
+    const counted = (list) => list.filter((p) => p in ctx.salary).length;
     const payroll = (list) => list.reduce((x, p) => x + sal(p), 0);
     const pb = payroll(s.before), pa = payroll(after);
     const m = salaryMatch_(ctx.rules, pa, s.outSalary, s.inSalary, s.out.map(sal));
     const row = {
       team_id: t, abbr: s.abbr,
-      count_before: s.before.length, count_after: after.length,
+      count_before: counted(s.before), count_after: counted(after),
       payroll_before: pb, payroll_after: pa,
       tier_before: payrollTier_(ctx.rules, pb), tier_after: payrollTier_(ctx.rules, pa),
       out_salary: s.outSalary, in_salary: s.inSalary,
@@ -368,8 +370,8 @@ function checkTrade_(ctx, req) {
     };
     if (!s.got) warnings.push({ code: 'RECEIVES_NOTHING', message: s.abbr + ' 在這筆交易沒有換到任何球員或選秀權' });
     // 4 陣容人數上下限
-    if ('ROSTER_MIN' in ctx.rules && after.length < ctx.rules.ROSTER_MIN) E('ROSTER_SIZE', s.abbr + ' 交易後剩 ' + after.length + ' 人，低於下限 ' + ctx.rules.ROSTER_MIN);
-    if ('ROSTER_MAX' in ctx.rules && after.length > ctx.rules.ROSTER_MAX) E('ROSTER_SIZE', s.abbr + ' 交易後有 ' + after.length + ' 人，超過上限 ' + ctx.rules.ROSTER_MAX);
+    if ('ROSTER_MIN' in ctx.rules && counted(after) < ctx.rules.ROSTER_MIN) E('ROSTER_SIZE', s.abbr + ' 交易後剩 ' + counted(after) + ' 人（不含無合約），低於下限 ' + ctx.rules.ROSTER_MIN);
+    if ('ROSTER_MAX' in ctx.rules && counted(after) > ctx.rules.ROSTER_MAX) E('ROSTER_SIZE', s.abbr + ' 交易後有 ' + counted(after) + ' 人（不含無合約），超過上限 ' + ctx.rules.ROSTER_MAX);
     // 5 薪資配對（依交易後薪資所在的稅線，見 salaryMatch_）
     m.errors.forEach((e) => E(e.code, s.abbr + ' ' + e.message));
     // 6 提示（不擋）：換來的人受傷、禁賽中、接近禁賽

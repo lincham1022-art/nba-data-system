@@ -28,6 +28,9 @@ raw/（逐回合犯規、選秀、網頁表格）-> out/ 其餘資料表 CSV
 限制（報告要註明）
   事後被聯盟撤銷的技術犯規，逐回合紀錄看不出來 -> rescinded 預設 FALSE，知道的請手動改
   draft_picks 的 original_team 無法從官方選秀資料得知 -> 先填與 current_team 相同
+  進行中的賽季 -> 另外放「各隊自己的未來 7 屆首輪、次輪籤」（NBA 最多可交易 7 年後的籤；pick_id = 年份*100 + 序號，
+    序號依球隊縮寫排，不是順位；下一屆選秀辦完、抓到 draft_<年>.json 後那一屆自動換成真實順位）。
+    真實世界已經交易掉的未來籤不知道，一律算原隊持有
 """
 import argparse
 import csv
@@ -547,19 +550,40 @@ def build_injuries(season, people, teams):
 
 # ---------- draft_picks ----------
 
+FUTURE_DRAFTS = 7  # NBA 規定最多可以交易 7 年後的選秀權
+
+
+def future_picks(year, teams):
+    """還沒辦的選秀：每隊自己的首輪、次輪各一支（順位未定，序號 1~30 首輪、31~60 次輪，依縮寫排）"""
+    out = []
+    for rnd in (1, 2):
+        for i, abbr in enumerate(sorted(teams), start=1):
+            tid = teams[abbr]["id"]
+            out.append({"pick_id": year * 100 + (rnd - 1) * 30 + i, "year": year, "round": rnd,
+                        "original_team_id": tid, "current_team_id": tid})
+    return out
+
+
 def build_draft(season, teams):
+    from league_config import CURRENT
     year = int(season[:4]) + 1
     p = RAW / season / f"draft_{year}.json"
-    if not p.exists():
-        return None
-    ids = {t["id"] for t in teams.values()}
     out = []
-    for r in json.loads(p.read_text(encoding="utf-8")).get("DraftHistory", []):
-        tid = r.get("TEAM_ID")
-        if tid not in ids:
-            continue
-        out.append({"pick_id": int(f"{year}{int(r['OVERALL_PICK']):02d}"), "year": year,
-                    "round": int(r["ROUND_NUMBER"]), "original_team_id": tid, "current_team_id": tid})
+    if p.exists():
+        ids = {t["id"] for t in teams.values()}
+        for r in json.loads(p.read_text(encoding="utf-8")).get("DraftHistory", []):
+            tid = r.get("TEAM_ID")
+            if tid not in ids:
+                continue
+            out.append({"pick_id": int(f"{year}{int(r['OVERALL_PICK']):02d}"), "year": year,
+                        "round": int(r["ROUND_NUMBER"]), "original_team_id": tid, "current_team_id": tid})
+    elif season != CURRENT:
+        return None
+    if season == CURRENT:
+        # 進行中的賽季：還沒辦的各屆（下一屆辦完就從後一屆開始）各隊自己的籤
+        first = year + 1 if p.exists() else year
+        for y in range(first, year + FUTURE_DRAFTS):
+            out += future_picks(y, teams)
     return sorted(out, key=lambda x: x["pick_id"])
 
 

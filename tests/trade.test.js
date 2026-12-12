@@ -163,14 +163,15 @@ test('preview：人數、薪資、薪資配對上限', async () => {
   assert.strictEqual(ok.ready, true);
   assert.deepStrictEqual(ok.errors, []);
   const lal = ok.teams[0];
-  assert.deepStrictEqual([lal.count_before, lal.count_after, lal.out_salary, lal.in_salary, lal.match_limit, lal.match_pct, lal.tier_after], [15, 15, 40e6, 35e6, 50e6, 125, 'over_cap']);
+  assert.deepStrictEqual([lal.count_before, lal.count_after, lal.out_salary, lal.in_salary, lal.match_limit, lal.match_pct, lal.tier_after], [14, 14, 40e6, 35e6, 50e6, 125, 'over_cap']); // 沒有合約的 999 號不算人數（雙向合約不佔名額）
+  assert.ok(T.teamAssets(store, st, LAL).players.length === 15); // 列表照樣列出 15 人
   assert.strictEqual(lal.payroll_after, lal.payroll_before - 5e6);
 
   const bad = T.preview(store, st, rl, sel({ players: [101] }, { players: [200] })); // LAL 10M 換 35M
   assert.deepStrictEqual(bad.errors.map((e) => e.code), ['SALARY_MATCH']);
   assert.ok(/LAL 換入薪資 \$35,000,000 超過換出 \$10,000,000 x 125% = \$12,500,000/.test(bad.errors[0].message));
 
-  // LAL 15 -> 12 人（低於下限）；BOS 14 -> 17 人（超過上限），而且 BOS 只收不送，換入薪資 > 換出 0 x 125% -> 也違反薪資配對（後端同樣這樣算）
+  // LAL 14 -> 11 人（低於下限；無合約的不算）；BOS 14 -> 17 人（超過上限），而且 BOS 只收不送，換入薪資 > 換出 0 x 125% -> 也違反薪資配對（後端同樣這樣算）
   const small = T.preview(store, st, rl, sel({ players: [101, 102, 103] }, {}));
   assert.deepStrictEqual(small.errors.map((e) => `${e.message.slice(0, 3)} ${e.code}`), ['LAL ROSTER_SIZE', 'BOS ROSTER_SIZE', 'BOS SALARY_MATCH']);
 
@@ -178,6 +179,18 @@ test('preview：人數、薪資、薪資配對上限', async () => {
   assert.deepStrictEqual(picksOnly.errors, []);
   assert.deepStrictEqual([picksOnly.teams[0].picks_in.length, picksOnly.teams[1].picks_out.length], [1, 1]); // LAL 收 BOS 的籤
   assert.strictEqual(T.pickLabel(store, picksOnly.teams[0].picks_in[0], LAL), '2026 第 1 輪 #5（原 BOS）'); // 是完整的選秀權資訊，不是只有編號
+});
+
+test('還沒辦的選秀（進行中賽季的下一屆）：標籤不顯示順位，改顯示是哪一隊的籤', async () => {
+  const { store } = await loadStore();
+  const st = T.scenarioState(store, 1);
+  const pk = st.picks.get(202605); // BOS 的 2026 首輪
+  globalThis.NBA = { DEFAULT_SEASON: '2025-26' }; // 進行中賽季 2025-26 -> 2026 選秀還沒辦
+  try {
+    assert.strictEqual(T.pickLabel(store, pk, LAL), '2026 第 1 輪・BOS 籤');
+    globalThis.NBA.DEFAULT_SEASON = '2026-27'; // 換季後 2026 已選完 -> 顯示真實順位
+    assert.strictEqual(T.pickLabel(store, pk, LAL), '2026 第 1 輪 #5（原 BOS）');
+  } finally { delete globalThis.NBA; }
 });
 
 test('preview：沒選資產 / 同一隊 / 規則缺漏', async () => {
@@ -239,7 +252,7 @@ test('三方交易：每隊用自己的總換入對總換出', async () => {
   // LAL 101(10M) -> BOS；BOS 201(10M) -> MIA；MIA 401(9M) -> LAL；再加 BOS 的籤給 LAL
   const pv = T.preview(store, st, rl, multi([LAL, BOS, MIA], [[101, LAL, BOS], [201, BOS, MIA], [401, MIA, LAL], ['pick', 202605, BOS, LAL]]));
   assert.deepStrictEqual(pv.errors, []);
-  assert.deepStrictEqual(pv.teams.map((t) => [t.abbr, t.out_salary, t.in_salary, t.count_after]), [['LAL', 10e6, 9e6, 15], ['BOS', 10e6, 10e6, 14], ['MIA', 9e6, 10e6, 14]]);
+  assert.deepStrictEqual(pv.teams.map((t) => [t.abbr, t.out_salary, t.in_salary, t.count_after]), [['LAL', 10e6, 9e6, 14], ['BOS', 10e6, 10e6, 14], ['MIA', 9e6, 10e6, 14]]);
   assert.strictEqual(pv.teams[0].picks_in[0].pick_id, 202605);
   const mia = pv.teams[2];
   assert.deepStrictEqual([mia.tier_after, mia.match_limit, mia.match_note], ['under_cap', null, '交易後在薪資上限以下，用薪資空間吸收']);

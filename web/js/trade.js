@@ -123,8 +123,17 @@
     return { players, picks };
   }
 
-  /** 「2026 第 1 輪 #5（原 LAL）」 */
+  /**
+   * 「2026 第 1 輪 #5（原 LAL）」；還沒辦的選秀（進行中賽季的下一屆）順位未定 ->「2027 第 1 輪・DAL 籤」
+   * 未來籤的 pick_id 序號只是編號（transform_extra.future_picks），不是順位
+   */
   function pickLabel(store, info, ownerId) {
+    const g = typeof globalThis !== 'undefined' ? globalThis : {};
+    const cur = g.NBA && g.NBA.DEFAULT_SEASON; // 進行中的賽季（datastore.js）；Node 測試沒有 -> 一律用舊標籤
+    if (cur && info.year >= firstTradablePickYear(cur)) {
+      const own = info.original_team_id ? store.team(info.original_team_id).abbr : '';
+      return `${info.year} 第 ${info.round} 輪${own ? `・${own} 籤` : ''}`;
+    }
     const orig = info.original_team_id && info.original_team_id !== ownerId ? `（原 ${store.team(info.original_team_id).abbr}）` : '';
     return `${info.year} 第 ${info.round} 輪 #${info.overall}${orig}`;
   }
@@ -293,20 +302,21 @@
       const pOut = mine('from', 'player'), pIn = mine('to', 'player'), kOut = mine('from', 'pick'), kIn = mine('to', 'pick');
       const before = [...state.roster].filter(([, x]) => x === t).map(([p]) => p);
       const after = before.filter((p) => !pOut.includes(p)).concat(pIn);
+      const counted = (list) => list.filter((p) => salaryOf(store, p) !== null).length; // 無合約（雙向合約等）不佔名額，與 Code.gs 一致
       const pb = sum(before), pa = sum(after), out = sum(pOut), inn = sum(pIn);
       const m = salaryMatch(R, pa, out, inn, pOut.map(sal));
       const info = (p) => ({ player_id: p, name: store.player(p).name, salary: sal(p) });
       const row = {
         team_id: t, abbr,
-        count_before: before.length, count_after: after.length,
+        count_before: counted(before), count_after: counted(after),
         payroll_before: pb, payroll_after: pa, tier_before: payrollTier(R, pb), tier_after: payrollTier(R, pa),
         out_salary: out, in_salary: inn, match_pct: m.pct, match_limit: m.limit, match_note: m.note,
         players_out: pOut.map(info), players_in: pIn.map(info),
         picks_out: kOut.map((k) => state.picks.get(k)).filter(Boolean), picks_in: kIn.map((k) => state.picks.get(k)).filter(Boolean),
       };
       if (!pIn.length && !kIn.length) W('RECEIVES_NOTHING', `${abbr} 在這筆交易沒有換到任何球員或選秀權`);
-      if ('ROSTER_MIN' in R && after.length < R.ROSTER_MIN) E('ROSTER_SIZE', `${abbr} 交易後剩 ${after.length} 人，低於下限 ${R.ROSTER_MIN}`);
-      if ('ROSTER_MAX' in R && after.length > R.ROSTER_MAX) E('ROSTER_SIZE', `${abbr} 交易後有 ${after.length} 人，超過上限 ${R.ROSTER_MAX}`);
+      if ('ROSTER_MIN' in R && counted(after) < R.ROSTER_MIN) E('ROSTER_SIZE', `${abbr} 交易後剩 ${counted(after)} 人（不含無合約），低於下限 ${R.ROSTER_MIN}`);
+      if ('ROSTER_MAX' in R && counted(after) > R.ROSTER_MAX) E('ROSTER_SIZE', `${abbr} 交易後有 ${counted(after)} 人（不含無合約），超過上限 ${R.ROSTER_MAX}`);
       m.errors.forEach((e) => E(e.code, `${abbr} ${e.message}`));
       return row;
     });
