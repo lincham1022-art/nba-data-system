@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>球員比較 - NBA 資料整理系統</title>
+<link rel="preload" href="fonts/barlow-condensed-latin-800-normal.woff2" as="font" type="font/woff2" crossorigin>
+<meta name="theme-color" content="#101c32">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<main>
+  <div id="status" class="status">讀取中…</div>
+  <div id="content" style="display:grid;gap:16px"></div>
+</main>
+<script src="js/datastore.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/compare.js"></script>
+<script>
+const { ui } = NBA;
+const C = NBA.compare;
+const { esc, fmt, link } = ui;
+
+// 類別色（固定順序：第 1 位藍、第 2 位橘…，不隨排序改變；已用 dataviz 驗證器檢查色盲分辨度）
+const COLORS = ['#257de0', '#f47230', '#00b894', '#f2a600'];
+const TABLES = ['teams', 'players', 'games', 'player_game_stats'];
+const OPTIONAL = ['player_advanced_stats', 'advanced_metrics', 'roster_stints'];
+
+/* ----- 其他賽季：各開一個 DataStore（同一份試算表、不同 season），讀完存起來 ----- */
+const stores = new Map(); // season -> DataStore（已讀完）
+const loading = new Map(); // season -> Promise
+let mainStore = null;
+let cmpLoad = null; // 讀其他賽季時的空心入網載入動畫（每次重畫先收掉舊的）
+function storeFor(season) {
+  if (stores.has(season)) return stores.get(season);
+  if (!loading.has(season)) {
+    const c = ui.config();
+    const st = new NBA.DataStore({ sheetId: c.sheetId, apiKey: c.apiKey, gasUrl: c.gasUrl, season, metaTtl: 10 * 60e3, log: (m) => console.log(`[DataStore ${season}]`, m) });
+    loading.set(season, st.load(TABLES, { optional: OPTIONAL }).then(() => { stores.set(season, st); render(mainStore); })
+      .catch((e) => { console.error(e); ui.setStatus(`讀取 ${season} 失敗：${e.message}`, true); }));
+  }
+  return null;
+}
+
+const fmtVal = (v, d) => (v === null || v === undefined || Number.isNaN(v) ? '-' : d === 'pct' ? fmt.pct(v) : Number(v).toFixed(d));
+
+function render(store) {
+  mainStore = store;
+  stores.set(store.season, store);
+  if (cmpLoad) { cmpLoad.stop(); cmpLoad = null; }
+  const el = document.getElementById('content');
+  const seasons = NBA.SEASONS.slice();
+  let slots = C.parseSlots(ui.param('p'), seasons, store.season);
+  if (!slots.length) {
+    // 預設：本季兩位得分王（合格球員）
+    const top = C.pool(store).rows.slice().sort((a, b) => b.per.pts - a.per.pts).slice(0, 2);
+    slots = top.map((r) => ({ pid: r.player_id, season: store.season }));
+    if (!slots.length) slots = [{ pid: null, season: store.season }, { pid: null, season: store.season }];
+  }
+  const save = (s) => ui.go({ p: C.formatSlots(s) });
+
+  // 每一格：用該季的 store 算資料（還沒讀完的先標「讀取中」）
+  const cells = slots.map((s, i) => {
+    const st = storeFor(s.season);
+    const prof = st && s.pid ? C.profile(st, s.pid) : null;
+    return { ...s, i, color: COLORS[i], st, prof, radar: prof ? C.radar(st, prof) : null, pool: st ? C.pool(st) : null };
+  });
+  const ready = cells.filter((c) => c.prof);
+  const pending = [...new Set(cells.filter((c) => !c.st).map((c) => c.season))];
+
+  el.innerHTML = `
+    <section>
+      <div class="toolbar"><h1 class="grow" style="margin:0">球員比較</h1>
+        ${slots.length < 4 ? '<button id="add" type="button">＋ 加一位</button>' : ''}</div>
+      <p class="muted" style="margin:6px 0 12px">選 2 到 4 位、可以選不同賽季（例如同一個人今年跟去年）。雷達圖是百分位：和「自己那一季」的合格球員比，50 = 中位數。</p>
+      <div class="cmp-slots">${cells.map((c) => `
+        <div class="cmp-slot" style="border-color:${c.color}">
+          <div class="who-row">${c.prof ? ui.avatar(c.prof.player.name, c.st.team((c.st.playerGames(c.pid, 'Regular')[0] || {}).team_id), 34) : `<span class="avatar" style="width:34px;height:34px;background:${c.color}">${c.i + 1}</span>`}
+            <div style="min-width:0">${c.prof ? `<b>${link.player(c.st, c.pid)}</b>` : `<b class="muted">${c.pid && c.st ? '這季沒有出賽' : c.pid ? '讀取中…' : '尚未選擇'}</b>`}
+              <div class="muted">${c.prof ? `${esc(c.season)}・${esc(teamOf(c))}・${c.prof.gp} 場` : esc(c.season)}</div></div></div>
+          <label>球員<input list="dl-players" data-i="${c.i}" class="f-name" placeholder="輸入名字" value="${c.pid ? esc(store.player(c.pid).name) : ''}"></label>
+          <div class="qrow"><label class="grow">賽季<select data-i="${c.i}" class="f-season">${seasons.map((x) => `<option ${x === c.season ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
+            ${slots.length > 2 ? `<button type="button" class="f-del ghost sm" data-i="${c.i}" title="移除這位" style="align-self:end">移除</button>` : ''}</div>
+          <div class="note">${c.pid ? `<a href="#" class="f-prev" data-i="${c.i}">同一人換成前一季 →</a>` : ''}</div>
+        </div>`).join('')}</div>
+      <datalist id="dl-players"></datalist>
+      ${pending.length ? `<div id="cmp-loading" style="margin-top:10px">${NBA.motion ? '' : `<div class="notice info">讀取 ${pending.map(esc).join('、')} 的資料中…</div>`}</div>` : ''}
+    </section>
+
+    <section><h2>雷達圖 <span class="muted">百分位（0 = 最差、100 = 最好）</span></h2>
+      ${ready.length ? `<div class="chips" style="margin-bottom:8px">${ready.map((c) => `<span class="who-row" style="gap:6px"><span style="width:12px;height:12px;border-radius:3px;background:${c.color};display:inline-block"></span>${esc(c.prof.player.name)} <span class="muted">${esc(c.season)}</span></span>`).join('')}</div>
+        <div id="radar" style="max-width:560px;margin:0 auto;position:relative"></div>` : '<div class="empty">選好球員後顯示</div>'}
+      <div class="note">合格球員：出賽達該季最多出賽數一半以上、場均 15 分鐘以上（${cells.filter((c) => c.pool).map((c) => `${esc(c.season)} ${c.pool.rows.length} 人`).filter((v, i, a) => a.indexOf(v) === i).join('、')}）。
+        BPM 取進階數據表最新一筆；沒有資料的軸會留空。</div>
+    </section>
+
+    <section><h2>數據並排 <span class="muted">例行賽場均；粗體 = 該列最好</span></h2>
+      ${ready.length ? `<div class="tablewrap"><table><thead><tr><th>項目</th>${ready.map((c) => `<th class="num"><span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:${c.color}"></span> ${esc(c.prof.player.name)}<div class="muted" style="font-weight:400">${esc(c.season)}</div></th>`).join('')}</tr></thead>
+        <tbody>${C.ROWS.map(([k, label, get, d, better]) => {
+          const vals = ready.map((c) => get(c.prof));
+          const top = C.best(vals, better);
+          return `<tr><td>${label}</td>${vals.map((v, i) => `<td class="num">${top.includes(i) ? `<b>${fmtVal(v, d)}</b>` : fmtVal(v, d)}</td>`).join('')}</tr>`;
+        }).join('')}
+        <tr><td colspan="${ready.length + 1}" class="muted" style="padding-top:12px">百分位（各自賽季）</td></tr>
+        ${C.AXES.map((a, ai) => `<tr><td>${a.label}</td>${ready.map((c) => `<td class="num">${c.radar[ai].pct === null ? '-' : c.radar[ai].pct.toFixed(0)}</td>`).join('')}</tr>`).join('')}
+        </tbody></table></div>` : '<div class="empty">選好球員後顯示</div>'}
+    </section>`;
+
+  if (ready.length) drawRadar(document.getElementById('radar'), ready);
+  const cl = document.getElementById('cmp-loading');
+  if (cl && NBA.motion) cmpLoad = NBA.motion.loader(cl, { title: '讀取其他賽季', text: `讀取 ${pending.join('、')} 的資料中…`, rows: 2 });
+
+  // 事件
+  const dl = document.getElementById('dl-players');
+  el.querySelectorAll('.f-name').forEach((inp) => {
+    inp.addEventListener('input', () => {
+      const hits = store.searchPlayers(inp.value, 12);
+      dl.innerHTML = hits.map((p) => `<option value="${esc(p.name)}">`).join('');
+      const exact = hits.find((p) => p.name.toLowerCase() === inp.value.trim().toLowerCase());
+      if (exact) { const s = slots.slice(); s[+inp.dataset.i] = { ...s[+inp.dataset.i], pid: exact.player_id }; save(s); }
+    });
+  });
+  el.querySelectorAll('.f-season').forEach((sel) => sel.addEventListener('change', () => {
+    const s = slots.slice(); s[+sel.dataset.i] = { ...s[+sel.dataset.i], season: sel.value }; save(s);
+  }));
+  el.querySelectorAll('.f-del').forEach((b) => b.addEventListener('click', () => save(slots.filter((_, i) => i !== +b.dataset.i))));
+  el.querySelectorAll('.f-prev').forEach((a) => a.addEventListener('click', (e) => {
+    e.preventDefault();
+    const cur = slots[+a.dataset.i], idx = seasons.indexOf(cur.season);
+    const prev = seasons[idx + 1]; // SEASONS 新到舊
+    if (!prev) return;
+    const s = slots.slice();
+    if (s.length < 4) s.push({ pid: cur.pid, season: prev }); else s[+a.dataset.i] = { pid: cur.pid, season: prev };
+    save(s);
+  }));
+  const add = document.getElementById('add');
+  if (add) add.onclick = () => save([...slots, { pid: null, season: store.season }]);
+}
+
+function teamOf(c) {
+  const g = c.st.playerGames(c.pid, 'Regular')[0];
+  return g ? c.st.team(g.team_id).abbr : '';
+}
+
+/* ----- 雷達圖（手寫 SVG）：5 軸、25/50/75/100 同心圈、每人一個多邊形，滑到點上顯示原始數值 ----- */
+function drawRadar(host, cells) {
+  const W = 460, H = 420, cx = W / 2, cy = H / 2 + 8, R = 150;
+  const n = C.AXES.length;
+  const ang = (i) => -Math.PI / 2 + (i * 2 * Math.PI) / n;
+  const pt = (i, pct) => [cx + Math.cos(ang(i)) * R * (pct / 100), cy + Math.sin(ang(i)) * R * (pct / 100)];
+  const ring = (p) => C.AXES.map((_, i) => pt(i, p).join(',')).join(' ');
+  const AXIS_FMT = { pts: 1, reb: 1, ast: 1, ts: 'pct', bpm: 1 };
+  let svg = `<svg class="radar" viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="球員比較雷達圖（數值見下方表格）">`;
+  for (const p of [25, 50, 75, 100]) svg += `<polygon points="${ring(p)}" fill="none" stroke="var(--line)" stroke-width="${p === 50 ? 1.5 : 1}" ${p === 50 ? 'stroke-dasharray="4 3"' : ''}/>`;
+  C.AXES.forEach((a, i) => {
+    const [x, y] = pt(i, 100), [lx, ly] = pt(i, 114);
+    svg += `<line x1="${cx}" y1="${cy}" x2="${x}" y2="${y}" stroke="var(--line)"/>`;
+    const anchor = Math.abs(lx - cx) < 4 ? 'middle' : lx > cx ? 'start' : 'end';
+    svg += `<text x="${lx}" y="${ly + 4}" text-anchor="${anchor}" style="font-size:15px;fill:var(--text);font-weight:600">${a.label}</text>`;
+  });
+  svg += `<text x="${cx + 4}" y="${cy - R / 2 - 3}" style="font-size:10px">50</text><text x="${cx + 4}" y="${cy - R - 3}" style="font-size:10px">100</text>`;
+  // 多邊形（空值的軸畫在 0）
+  cells.forEach((c) => {
+    const pts = c.radar.map((d, i) => pt(i, d.pct === null ? 0 : Math.max(d.pct, 2)).join(',')).join(' ');
+    svg += `<polygon points="${pts}" fill="${c.color}" fill-opacity="0.12" stroke="${c.color}" stroke-width="2" stroke-linejoin="round"/>`;
+  });
+  // 點：白色外圈讓重疊的點分得開；hit 區比點大
+  cells.forEach((c, ci) => c.radar.forEach((d, i) => {
+    if (d.pct === null) return;
+    const [x, y] = pt(i, Math.max(d.pct, 2));
+    svg += `<circle cx="${x}" cy="${y}" r="4.5" fill="${c.color}" stroke="var(--card, #fff)" stroke-width="2"/>`;
+    svg += `<circle class="hit" cx="${x}" cy="${y}" r="12" fill="transparent" data-c="${ci}" data-i="${i}" style="cursor:default"/>`;
+  }));
+  svg += '</svg><div class="radar-tip" hidden></div>';
+  host.innerHTML = svg;
+  const tip = host.querySelector('.radar-tip');
+  host.querySelectorAll('.hit').forEach((h) => {
+    h.addEventListener('mouseenter', () => {
+      const c = cells[+h.dataset.c], d = c.radar[+h.dataset.i];
+      tip.innerHTML = `<b>${esc(c.prof.player.name)}</b> <span class="muted">${esc(c.season)}</span><br>${d.label}：${fmtVal(d.value, AXIS_FMT[d.key])}<br><span class="muted">百分位 ${d.pct.toFixed(0)}</span>`;
+      const box = host.getBoundingClientRect(), r = h.getBoundingClientRect();
+      tip.style.left = `${Math.min(r.left - box.left + 14, box.width - 170)}px`; tip.style.top = `${r.top - box.top - 10}px`;
+      tip.hidden = false;
+    });
+    h.addEventListener('mouseleave', () => { tip.hidden = true; });
+  });
+}
+
+ui.boot({ active: 'compare', tables: TABLES, optional: OPTIONAL, render });
+</script>
+</body>
+</html>

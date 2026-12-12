@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>查詢 - NBA 資料整理系統</title>
+<link rel="preload" href="fonts/barlow-condensed-latin-800-normal.woff2" as="font" type="font/woff2" crossorigin>
+<meta name="theme-color" content="#101c32">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<main>
+  <div id="status" class="status">讀取中…</div>
+  <div id="content" style="display:grid;gap:16px"></div>
+</main>
+<script src="js/datastore.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/schema.js"></script>
+<script src="js/query.js"></script>
+<script>
+const { ui } = NBA;
+const { esc } = ui;
+const Q = NBA.query;
+const { TABLES, GROUPS } = NBA.schema;
+
+const EMPTY = (from) => ({ from, joins: [], select: [], where: [], logic: 'and', group: [], aggs: [], having: [], order: [], limit: 100 });
+let spec = null, result = null, busy = false, error = '', ran = '';
+let qLoad = null; // 執行查詢時讀表的空心入網載入動畫
+let STORE = null;
+
+/* 查詢存在網址（?q=...）：可以加書籤、重新整理不會不見 */
+const enc = (o) => btoa(unescape(encodeURIComponent(JSON.stringify(o))));
+const dec = (s) => { try { return JSON.parse(decodeURIComponent(escape(atob(s)))); } catch (e) { return null; } };
+function saveUrl() {
+  const u = new URL(location.href);
+  u.searchParams.set('q', enc(spec));
+  history.replaceState(null, '', u);
+}
+
+function fmtCell(v, type) {
+  if (v === '' || v === null || v === undefined) return '<span class="muted">NULL</span>';
+  if (typeof v === 'boolean') return v ? '是' : '否';
+  if (typeof v === 'number' && !Number.isInteger(v)) return v.toFixed(2);
+  if (type === 'num' && typeof v === 'number' && Math.abs(v) >= 10000) return v.toLocaleString();
+  return esc(String(v));
+}
+
+function render(store) {
+  STORE = store;
+  if (!spec) spec = dec(ui.param('q') || '') || Object.assign(EMPTY('player_game_stats'), Q.EXAMPLES[0].spec);
+  execute(); // 換球季也會重新 render -> 重跑
+}
+
+function draw() {
+  const el = document.getElementById('content');
+  const t = TABLES[spec.from];
+  const cols = Q.columnsOf(spec.from, spec.joins);
+  const grouped = spec.group.length > 0 || spec.aggs.length > 0;
+  const colOpts = (sel, list = cols) => list.map((c) => `<option value="${esc(c.key)}"${c.key === sel ? ' selected' : ''}>${esc(c.label)}（${esc(c.key)}）</option>`).join('');
+  const opOpts = (sel) => Q.OPS.map(([k, l]) => `<option value="${k}"${k === sel ? ' selected' : ''}>${l}</option>`).join('');
+  const outCols = grouped ? spec.group.map((g) => cols.find((c) => c.key === g)).filter(Boolean)
+    .concat(spec.aggs.map((a) => ({ key: Q.aggKey(a), label: `${Q.FNS.find((f) => f[0] === a.fn)[1].split(' ').pop()}（${a.col ? (cols.find((c) => c.key === a.col) || {}).label || a.col : '全部'}）` })))
+    : (spec.select.length ? spec.select : t.colNames).map((k) => cols.find((c) => c.key === k)).filter(Boolean);
+  const condRow = (w, i, kind, list) => `<div class="qrow">
+      <select data-k="${kind}" data-i="${i}" data-f="col">${colOpts(w.col, list)}</select>
+      <select data-k="${kind}" data-i="${i}" data-f="op">${opOpts(w.op)}</select>
+      ${['empty', 'notempty'].includes(w.op) ? '' : `<input data-k="${kind}" data-i="${i}" data-f="val" value="${esc(w.val ?? '')}" placeholder="值" style="width:140px">`}
+      <button class="ghost sm" data-del="${kind}" data-i="${i}" title="刪除">✕</button></div>`;
+
+  el.innerHTML = `
+    <section>
+      <div class="toolbar"><h1 class="grow">查詢</h1>
+        <label>範例<select id="ex"><option value="">選一個範例…</option>${Q.EXAMPLES.map((e, i) => `<option value="${i}">${esc(e.name)}</option>`).join('')}</select></label></div>
+      <div class="note">用表單組出 SELECT … FROM … JOIN … WHERE … GROUP BY … HAVING … ORDER BY … LIMIT，在瀏覽器裡對所選球季的資料執行，右邊同步顯示等價的 SQL。結果可以下載 CSV。</div>
+    </section>
+    <div class="qgrid">
+      <section class="qform">
+        <div class="qsec"><b>FROM</b>
+          <select id="from">${GROUPS.map(([g, l]) => `<optgroup label="${l}">${Object.keys(TABLES).filter((n) => TABLES[n].group === g).map((n) =>
+            `<option value="${n}"${n === spec.from ? ' selected' : ''}>${n}（${esc(TABLES[n].desc.split(/[（：(]/)[0])}）</option>`).join('')}</optgroup>`).join('')}</select>
+          ${t.season ? `<span class="muted">只查 ${esc(STORE.season)}</span>` : ''}</div>
+        ${t.fk.length ? `<div class="qsec"><b>JOIN</b><div class="chips">${t.fk.map(([c, r]) => `<label class="inline chip"><input type="checkbox" data-join="${c}"${spec.joins.includes(c) ? ' checked' : ''}> ${c} → ${r}</label>`).join('')}</div></div>` : ''}
+        <div class="qsec"${grouped ? ' style="opacity:.5"' : ''}><b>SELECT</b> ${grouped ? '<span class="muted">有分組時輸出 = 分組欄 + 聚合</span>' : `<button class="ghost sm" id="sel-all">全選主表</button><button class="ghost sm" id="sel-none">清除</button>`}
+          <div class="chips">${cols.map((c) => `<label class="inline chip${c.via ? ' via' : ''}"><input type="checkbox" data-sel="${esc(c.key)}"${spec.select.includes(c.key) ? ' checked' : ''}${grouped ? ' disabled' : ''}> ${esc(c.label)}</label>`).join('')}</div>
+          ${!grouped && !spec.select.length ? '<div class="muted">沒勾 = 主表全部欄位（SELECT t.*）</div>' : ''}</div>
+        <div class="qsec"><b>WHERE</b> ${spec.where.length > 1 ? `<label class="inline"><select id="logic"><option value="and"${spec.logic !== 'or' ? ' selected' : ''}>全部符合（AND）</option><option value="or"${spec.logic === 'or' ? ' selected' : ''}>任一符合（OR）</option></select></label>` : ''}
+          ${spec.where.map((w, i) => condRow(w, i, 'where', cols)).join('')}<button class="ghost sm" id="add-where">＋ 條件</button></div>
+        <div class="qsec"><b>GROUP BY</b>
+          <div class="chips">${cols.map((c) => `<label class="inline chip${c.via ? ' via' : ''}"><input type="checkbox" data-grp="${esc(c.key)}"${spec.group.includes(c.key) ? ' checked' : ''}> ${esc(c.label)}</label>`).join('')}</div>
+          <div style="margin-top:6px"><b class="muted">聚合</b>${spec.aggs.map((a, i) => `<div class="qrow">
+            <select data-k="aggs" data-i="${i}" data-f="fn">${Q.FNS.map(([k, l]) => `<option value="${k}"${k === a.fn ? ' selected' : ''}>${l}</option>`).join('')}</select>
+            <select data-k="aggs" data-i="${i}" data-f="col">${a.fn === 'count' ? `<option value=""${!a.col ? ' selected' : ''}>*（全部列）</option>` : ''}${colOpts(a.col)}</select>
+            <button class="ghost sm" data-del="aggs" data-i="${i}">✕</button></div>`).join('')}<button class="ghost sm" id="add-agg">＋ 聚合</button></div>
+          ${grouped ? `<div style="margin-top:6px"><b class="muted">HAVING（篩選分組後的結果）</b>${spec.having.map((h, i) => condRow(h, i, 'having', outCols)).join('')}<button class="ghost sm" id="add-having">＋ 條件</button></div>` : ''}</div>
+        <div class="qsec"><b>ORDER BY</b>${spec.order.map((o, i) => `<div class="qrow">
+            <select data-k="order" data-i="${i}" data-f="col">${colOpts(o.col, outCols)}</select>
+            <select data-k="order" data-i="${i}" data-f="dir"><option value="asc"${o.dir !== 'desc' ? ' selected' : ''}>小到大（ASC）</option><option value="desc"${o.dir === 'desc' ? ' selected' : ''}>大到小（DESC）</option></select>
+            <button class="ghost sm" data-del="order" data-i="${i}">✕</button></div>`).join('')}<button class="ghost sm" id="add-order">＋ 排序</button>
+          <label class="inline" style="margin-top:8px"><b>LIMIT</b> <input id="limit" type="number" min="0" value="${spec.limit || ''}" style="width:90px"> <span class="muted">0 或空白 = 全部</span></label></div>
+        <div class="toolbar"><button id="run"${busy ? ' disabled' : ''}>${busy ? '執行中…' : '執行查詢'}</button><button class="ghost" id="reset">清空</button></div>
+      </section>
+      <section class="qsql"><b>等價 SQL</b><pre class="code" id="sql">${esc(Q.toSQL(spec, STORE.season))}</pre>
+        <div class="muted">LEFT JOIN：參照表找不到對應時欄位是 NULL。依球季分段的表只讀所選球季，所以 SQL 多一個 season_id 條件。</div></section>
+    </div>
+    <section id="out"></section>`;
+  drawResult();
+  bind();
+}
+
+function drawResult() {
+  const out = document.getElementById('out');
+  // 讀表中重畫（例如改了條件）：把載入動畫搬到新的結果區，不重新開一個
+  if (busy && qLoad) { out.innerHTML = ''; out.appendChild(qLoad.el); return; }
+  if (error) { out.innerHTML = `<div class="notice bad">${esc(error)}</div>`; return; }
+  if (!result) { out.innerHTML = '<div class="muted">按「執行查詢」</div>'; return; }
+  const r = result;
+  out.innerHTML = `<div class="toolbar" style="margin-bottom:10px"><b class="grow">結果 ${r.total.toLocaleString()} 筆${r.rows.length < r.total ? `（顯示前 ${r.rows.length}）` : ''}</b>
+      <span class="muted">掃描 ${r.scanned.toLocaleString()} 列・${r.ms.toFixed(0)} ms</span>
+      <button class="ghost sm" id="csv"${r.total ? '' : ' disabled'}>下載 CSV</button>${r.rows.length < r.total ? '<button class="ghost sm" id="csv-all">下載全部（不套 LIMIT）</button>' : ''}</div>
+    ${r.rows.length ? `<div class="tablewrap"><table><thead><tr>${r.columns.map((c) => `<th title="${esc(c.key)}">${esc(c.label)}</th>`).join('')}</tr></thead>
+      <tbody>${r.rows.map((row) => `<tr>${r.columns.map((c) => `<td${['int', 'num'].includes(c.type) ? ' class="num"' : ''}>${fmtCell(row[c.key], c.type)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`
+      : '<div class="empty">沒有符合的資料</div>'}`;
+  const dl = (res) => {
+    const blob = new Blob([Q.toCSV(res.columns, res.rows)], { type: 'text/csv;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `${spec.from}_${STORE.season}_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  };
+  const c1 = document.getElementById('csv'); if (c1) c1.onclick = () => dl(result);
+  const c2 = document.getElementById('csv-all'); if (c2) c2.onclick = () => dl(Q.run(Object.assign({}, spec, { limit: 0 }), (n) => STORE.rows(n)));
+}
+
+async function execute() {
+  busy = true; error = ''; draw();
+  let loadTimer = 0;
+  try {
+    const t = TABLES[spec.from];
+    const need = [spec.from].concat(spec.joins.map((c) => (t.fk.find((f) => f[0] === c) || [])[1]).filter(Boolean));
+    // 表已在快取就一下子讀完；超過 150ms 才放載入動畫，避免閃一下
+    loadTimer = setTimeout(() => {
+      const out = document.getElementById('out');
+      if (!busy || !out || !NBA.motion) return;
+      out.innerHTML = '';
+      qLoad = NBA.motion.loader(out, { title: '執行查詢', text: `讀取 ${[...new Set(need)].join('、')}…` });
+    }, 150);
+    await STORE.load([], { optional: [...new Set(need)] });
+    clearTimeout(loadTimer);
+    const missing = need.filter((n) => !STORE.has(n));
+    const t0 = performance.now();
+    result = Q.run(spec, (n) => STORE.rows(n));
+    result.ms = performance.now() - t0;
+    if (missing.length) error = `試算表沒有這張表：${missing.join('、')}（結果可能是空的）`;
+  } catch (e) { error = e.message; result = null; }
+  clearTimeout(loadTimer);
+  if (qLoad) { qLoad.stop(); qLoad = null; }
+  busy = false; ran = JSON.stringify(spec); saveUrl(); draw();
+}
+
+function bind() {
+  const $ = (id) => document.getElementById(id);
+  const change = () => { saveUrl(); draw(); };
+  const cols = Q.columnsOf(spec.from, spec.joins);
+  $('ex').onchange = (e) => { if (e.target.value === '') return; spec = Object.assign(EMPTY(''), JSON.parse(JSON.stringify(Q.EXAMPLES[e.target.value].spec))); execute(); };
+  $('from').onchange = (e) => { spec = EMPTY(e.target.value); result = null; change(); };
+  document.querySelectorAll('[data-join]').forEach((x) => { x.onchange = () => {
+    const c = x.dataset.join;
+    spec.joins = x.checked ? spec.joins.concat(c) : spec.joins.filter((j) => j !== c);
+    if (!x.checked) { // 拿掉 JOIN -> 用到它的欄位一起清掉
+      const keep = (k) => !String(k || '').startsWith(c + '.');
+      spec.select = spec.select.filter(keep); spec.group = spec.group.filter(keep);
+      spec.where = spec.where.filter((w) => keep(w.col)); spec.aggs = spec.aggs.filter((a) => keep(a.col));
+      spec.order = spec.order.filter((o) => keep(o.col));
+    }
+    change();
+  }; });
+  document.querySelectorAll('[data-sel]').forEach((x) => { x.onchange = () => {
+    const k = x.dataset.sel;
+    spec.select = x.checked ? cols.map((c) => c.key).filter((c) => c === k || spec.select.includes(c)) : spec.select.filter((s) => s !== k);
+    change();
+  }; });
+  if ($('sel-all')) $('sel-all').onclick = () => { spec.select = TABLES[spec.from].colNames.slice(); change(); };
+  if ($('sel-none')) $('sel-none').onclick = () => { spec.select = []; change(); };
+  document.querySelectorAll('[data-grp]').forEach((x) => { x.onchange = () => {
+    const k = x.dataset.grp;
+    spec.group = x.checked ? cols.map((c) => c.key).filter((c) => c === k || spec.group.includes(c)) : spec.group.filter((g) => g !== k);
+    if (spec.group.length && !spec.aggs.length) spec.aggs = [{ fn: 'count' }];
+    change();
+  }; });
+  document.querySelectorAll('[data-k]').forEach((x) => {
+    const ev = x.tagName === 'INPUT' ? 'onchange' : 'onchange';
+    x[ev] = () => {
+      const item = spec[x.dataset.k][Number(x.dataset.i)];
+      item[x.dataset.f] = x.value;
+      if (x.dataset.k === 'aggs' && x.dataset.f === 'fn' && item.fn !== 'count' && !item.col) item.col = (cols.find((c) => ['int', 'num'].includes(c.type)) || cols[0]).key;
+      change();
+    };
+  });
+  document.querySelectorAll('[data-del]').forEach((x) => { x.onclick = () => { spec[x.dataset.del].splice(Number(x.dataset.i), 1); change(); }; });
+  const outFirst = () => (spec.group[0] || (spec.aggs[0] && Q.aggKey(spec.aggs[0])) || (spec.select[0] || TABLES[spec.from].colNames[0]));
+  $('add-where').onclick = () => { spec.where.push({ col: cols[0].key, op: '=', val: '' }); change(); };
+  $('add-agg').onclick = () => { spec.aggs.push({ fn: 'count' }); change(); };
+  if ($('add-having')) $('add-having').onclick = () => { spec.having.push({ col: spec.aggs[0] ? Q.aggKey(spec.aggs[0]) : outFirst(), op: '>=', val: '' }); change(); };
+  $('add-order').onclick = () => { spec.order.push({ col: outFirst(), dir: 'desc' }); change(); };
+  if ($('logic')) $('logic').onchange = (e) => { spec.logic = e.target.value; change(); };
+  $('limit').onchange = (e) => { spec.limit = Number(e.target.value) || 0; change(); };
+  $('run').onclick = execute;
+  $('reset').onclick = () => { spec = EMPTY(spec.from); result = null; change(); };
+}
+
+ui.boot({ active: 'query', tables: ['teams'], render, sandbox: false }); // 查詢真實的表
+</script>
+</body>
+</html>

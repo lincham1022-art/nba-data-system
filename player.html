@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>球員 - NBA 資料整理系統</title>
+<link rel="preload" href="fonts/barlow-condensed-latin-800-normal.woff2" as="font" type="font/woff2" crossorigin>
+<meta name="theme-color" content="#101c32">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<main>
+  <div id="status" class="status">讀取中…</div>
+  <section>
+    <div class="search">
+      <input id="q" placeholder="搜尋球員（英文名或姓，例如 curry、jokic）" autocomplete="off">
+      <div class="results" id="results" hidden></div>
+    </div>
+  </section>
+  <div id="content" style="display:grid;gap:16px"></div>
+</main>
+<script src="js/datastore.js"></script>
+<script src="js/ui.js"></script>
+<script>
+const { ui } = NBA;
+const { esc, fmt, link } = ui;
+
+/* ---------- 共用欄位 ---------- */
+const avgCols = (prefix) => [
+  { key: 'gp', label: 'GP', num: true }, { key: 'gs', label: 'GS', num: true },
+  ...[['minutes', 'MIN'], ['pts', 'PTS'], ['reb', 'REB'], ['ast', 'AST'], ['stl', 'STL'], ['blk', 'BLK'], ['tov', 'TOV']]
+    .map(([k, l]) => ({ key: k, label: l, num: true, value: (r) => r.per[k], fmt: fmt.n1 })),
+  { key: 'fg_pct', label: 'FG%', num: true, fmt: fmt.pct }, { key: 'fg3_pct', label: '3P%', num: true, fmt: fmt.pct },
+  { key: 'ft_pct', label: 'FT%', num: true, fmt: fmt.pct },
+  { key: 'ts_pct', label: 'TS%', num: true, fmt: fmt.pct, title: '真實命中率 = PTS / (2 × (FGA + 0.44 × FTA))' },
+  { key: 'pm', label: '+/-', num: true, value: (r) => r.per.plus_minus, fmt: fmt.signed },
+];
+
+/* ---------- 搜尋框 ---------- */
+function setupSearch(store) {
+  const q = document.getElementById('q'), box = document.getElementById('results');
+  let hits = [], on = 0;
+  const draw = () => {
+    box.hidden = !hits.length;
+    box.innerHTML = hits.map((p, i) => {
+      const t = store.currentTeam(p.player_id);
+      return `<a href="player.html?id=${p.player_id}" data-id="${p.player_id}" class="${i === on ? 'on' : ''}"><span>${esc(p.name)}</span><span class="muted">${esc(t ? t.abbr : '')} ${esc(p.position || '')}</span></a>`;
+    }).join('');
+  };
+  q.oninput = () => { hits = store.searchPlayers(q.value, 12); on = 0; draw(); };
+  q.onkeydown = (e) => {
+    if (e.key === 'ArrowDown') { on = Math.min(hits.length - 1, on + 1); draw(); e.preventDefault(); }
+    else if (e.key === 'ArrowUp') { on = Math.max(0, on - 1); draw(); e.preventDefault(); }
+    else if (e.key === 'Enter' && hits[on]) { pick(hits[on].player_id); }
+    else if (e.key === 'Escape') { hits = []; draw(); }
+  };
+  box.onclick = (e) => { const a = e.target.closest('a[data-id]'); if (a) { e.preventDefault(); pick(a.dataset.id); } };
+  document.addEventListener('click', (e) => { if (!e.target.closest('.search')) { hits = []; draw(); } });
+  const pick = (id) => { q.value = ''; hits = []; draw(); ui.go({ id }, false, true); };
+}
+
+/* ---------- 球員總覽（沒有 id） ---------- */
+function renderOverview(store, el) {
+  const type = ui.param('type') || 'Regular';
+  const minGp = ui.param('min') === '' ? 10 : Number(ui.param('min'));
+  const team = ui.param('team'), pos = ui.param('pos');
+  el.innerHTML = `<section>
+      <div class="toolbar">
+        <h1 class="grow">球員總覽</h1>
+        <label>賽別<select id="f-type"><option value="Regular">例行賽</option><option value="Playoffs">季後賽</option></select></label>
+        <label>球隊<select id="f-team"><option value="">全部</option>${store.teams().map((t) => `<option value="${t.id}">${esc(t.abbr)} ${esc(t.name)}</option>`).join('')}</select></label>
+        <label>位置<select id="f-pos"><option value="">全部</option><option>G</option><option>F</option><option>C</option></select></label>
+        <label>最少出賽<input id="f-min" type="number" min="0" style="width:80px" value="${minGp}"></label>
+      </div>
+      <div class="muted" id="count" style="margin:8px 0"></div>
+      <div id="list"></div>
+    </section>`;
+  const set = (id, v) => { document.getElementById(id).value = v; };
+  set('f-type', type); set('f-team', team); set('f-pos', pos);
+
+  const rows = store.allPlayerSeasons(type).filter((r) => r.gp >= minGp
+    && (!team || (r.team && String(r.team.id) === team))
+    && (!pos || String(r.player.position || '').includes(pos)));
+  document.getElementById('count').textContent = `${rows.length} 人（${ui.GAME_TYPE[type]}，出賽 ≥ ${minGp} 場）`;
+  ui.table(document.getElementById('list'), [
+    { key: 'name', label: '球員', value: (r) => r.player.name, render: (r) => link.player(store, r.player_id) },
+    { key: 'team', label: '隊', value: (r) => (r.team ? r.team.abbr : ''), sort: true },
+    { key: 'pos', label: '位置', value: (r) => r.player.position },
+    ...avgCols(),
+  ], { rows, sortKey: 'pts', empty: '沒有符合條件的球員' });
+
+  document.getElementById('f-type').onchange = (e) => ui.go({ type: e.target.value === 'Regular' ? '' : e.target.value }, true);
+  document.getElementById('f-team').onchange = (e) => ui.go({ team: e.target.value }, true);
+  document.getElementById('f-pos').onchange = (e) => ui.go({ pos: e.target.value }, true);
+  document.getElementById('f-min').onchange = (e) => ui.go({ min: e.target.value === '10' ? '' : e.target.value }, true);
+}
+
+/* ---------- 單一球員 ---------- */
+function renderPlayer(store, el, pid) {
+  const p = store.playersById.get(Number(pid));
+  if (!p) { el.innerHTML = `<section class="empty">找不到球員 ${esc(pid)}（<a href="player.html">回球員總覽</a>）</section>`; return; }
+  document.title = `${p.name} - NBA 資料整理系統`;
+  const team = store.currentTeam(pid);
+  const last = store.latestDate();
+  const inj = store.activeInjury(pid, last);
+  const contract = store.playerContract(pid);
+  const reg = store.playerSeason(pid, 'Regular'), po = store.playerSeason(pid, 'Playoffs');
+  const adv = store.playerAdvanced(pid);
+  const disc = store.playerDiscipline(pid);
+  const susp = store.playerSuspensions(pid);
+  const injuries = store.playerInjuries(pid);
+  const stints = store.playerStints(pid);
+  const logType = ui.param('log') || '';
+
+  const facts = [
+    ['球隊', team ? `${team.abbr} ${team.name}` : '-'], ['位置', p.position || '-'],
+    ['身高', p.height_cm ? `${p.height_cm} cm` : '-'], ['體重', p.weight_kg ? `${p.weight_kg} kg` : '-'],
+    ['年齡', ui.age(p.birth_date) ?? '-'], ['生日', p.birth_date || '-'], ['國籍', p.country || '-'],
+    ['選秀年', p.draft_year || '-'], [`${store.season} 薪資`, contract ? fmt.money(contract.salary) : '-'],
+  ];
+  const statusChips = [
+    inj ? `<span class="badge bad">傷病：${esc(inj.body_part)}（${esc(ui.STATUS[inj.status] || inj.status)}，${esc(inj.reported_date)} 起）</span>` : '',
+    susp.some((s) => Number(s.games_served) < Number(s.games_total)) ? '<span class="badge bad">禁賽中</span>' : '',
+  ].join(' ');
+
+  el.innerHTML = `
+    <section>
+      <div class="profile">
+        ${ui.imagesOn() && Number(pid) > 0 ? `<div class="profile-photo"${ui.tint(team)}>${ui.headshot(pid)}</div>` : ''}
+        <div class="who"><div class="muted"><a href="player.html">球員總覽</a> ›</div><h1>${esc(p.name)}</h1>
+          <div style="margin-top:6px">${statusChips || '<span class="badge ok">無傷病紀錄</span>'}</div>
+          <div class="muted" style="margin-top:4px">狀態以資料最後一天 ${esc(last)} 計算</div>
+          <div class="note"><a href="compare.html?p=${p.player_id}:${esc(store.season)}">和別人比較 →</a>　<a href="edit.html?player=${p.player_id}">在沙盒修改 →</a></div></div>
+        <div class="facts">${facts.map(([k, v]) => `<div>${k}<b>${esc(v)}</b></div>`).join('')}</div>
+      </div>
+    </section>
+    <section><h2>賽季平均</h2><div id="avg"></div></section>
+    <div class="grid2">
+      <section><h2>進階數據</h2>${adv.length
+        ? `<div class="chips">${adv.map((a) => `<div class="chip"><div class="k">${esc(a.name)}</div><div class="v">${a.name === 'WS/48' ? a.value.toFixed(3) : fmt.n1(a.value)}</div></div>`).join('')}</div>
+           <div class="muted" style="margin-top:8px">來源 Basketball-Reference，截至 ${esc((adv.find((a) => a.as_of_date) || {}).as_of_date || '-')}；EPM 為付費資料未收錄${adv.some((a) => a.rated) ? '；<b>沙盒改過的數字</b>' : ''}</div>`
+        : '<div class="empty">沒有進階數據</div>'}</section>
+      <section><h2>犯規與禁賽（${store.season}）</h2>
+        <div class="chips">
+          <div class="chip"><div class="k">技術犯規</div><div class="v">${disc.technical}</div></div>
+          <div class="chip"><div class="k">惡意犯規 1 級</div><div class="v">${disc.flagrant1}</div></div>
+          <div class="chip"><div class="k">惡意犯規 2 級</div><div class="v">${disc.flagrant2}</div></div>
+          <div class="chip"><div class="k">驅逐出場</div><div class="v">${disc.ejection}</div></div>
+          <div class="chip"><div class="k">惡意犯規點數</div><div class="v">${disc.flagrant_points}</div></div>
+        </div>
+        ${disc.rescinded ? `<div class="muted" style="margin-top:6px">另有 ${disc.rescinded} 次已撤銷，不計入</div>` : ''}
+        <div id="susp" style="margin-top:10px"></div></section>
+    </div>
+    <section>
+      <div class="toolbar"><h2 class="grow" style="margin:0">比賽紀錄</h2>
+        <label>賽別<select id="f-log"><option value="">全部</option><option value="Regular">例行賽</option><option value="Playoffs">季後賽</option></select></label></div>
+      <div id="log" style="margin-top:10px"></div></section>
+    <div class="grid2">
+      <section><h2>所屬球隊期間</h2><div id="stints"></div></section>
+      <section><h2>傷病紀錄</h2><div id="inj"></div></section>
+    </div>`;
+
+  const avgRows = [Object.assign({ label: '例行賽' }, reg), Object.assign({ label: '季後賽' }, po)].filter((r) => r.gp);
+  ui.table(document.getElementById('avg'), [{ key: 'label', label: '賽別', sort: false }, ...avgCols().map((c) => Object.assign({}, c, { sort: false }))],
+    { rows: avgRows, empty: '本季沒有出賽紀錄' });
+
+  ui.table(document.getElementById('susp'), [
+    { key: 'reason', label: '禁賽原因' }, { key: 'start_date', label: '開始' },
+    { key: 'games', label: '場數（已執行/總共）', value: (r) => `${r.games_served}/${r.games_total}` },
+  ], { rows: susp, empty: '沒有禁賽紀錄' });
+
+  document.getElementById('f-log').value = logType;
+  document.getElementById('f-log').onchange = (e) => ui.go({ log: e.target.value }, true);
+  ui.table(document.getElementById('log'), [
+    { key: 'date', label: '日期', render: (r) => link.game(r.game_id, esc(r.date)) },
+    { key: 'type', label: '賽別', value: (r) => ui.GAME_TYPE[r.game_type] || r.game_type },
+    { key: 'opp', label: '對手', value: (r) => store.team(r.opp_id).abbr, render: (r) => `${r.home ? 'vs' : '@'} ${esc(store.team(r.opp_id).abbr)}` },
+    { key: 'result', label: '結果', value: (r) => r.result, render: (r) => `${r.result} ${r.teamScore}-${r.oppScore}` },
+    { key: 'starter', label: '先發', value: (r) => (r.starter === true ? '是' : r.starter === false ? '' : '-') },
+    { key: 'minutes', label: 'MIN', num: true, fmt: fmt.n1 },
+    { key: 'pts', label: 'PTS', num: true }, { key: 'reb', label: 'REB', num: true }, { key: 'ast', label: 'AST', num: true },
+    { key: 'stl', label: 'STL', num: true }, { key: 'blk', label: 'BLK', num: true }, { key: 'tov', label: 'TOV', num: true },
+    { key: 'pf', label: 'PF', num: true },
+    { key: 'fg', label: 'FG', num: true, value: (r) => r.fgm, render: (r) => fmt.ma(r.fgm, r.fga) },
+    { key: 'fg3', label: '3P', num: true, value: (r) => r.fg3m, render: (r) => fmt.ma(r.fg3m, r.fg3a) },
+    { key: 'ft', label: 'FT', num: true, value: (r) => r.ftm, render: (r) => fmt.ma(r.ftm, r.fta) },
+    { key: 'plus_minus', label: '+/-', num: true, fmt: fmt.signed },
+    { key: 'gmsc', label: 'GmSc', num: true, fmt: fmt.n1 },
+  ], { rows: store.playerGames(pid, logType), sortKey: 'date', empty: '沒有比賽紀錄' });
+
+  ui.table(document.getElementById('stints'), [
+    { key: 'team', label: '球隊', value: (r) => `${r.team.abbr} ${r.team.name}` },
+    { key: 'start_date', label: '開始' }, { key: 'end_date', label: '結束', fmt: (v) => v || '至今' },
+  ], { rows: stints, empty: '沒有 roster_stints 資料' });
+
+  ui.table(document.getElementById('inj'), [
+    { key: 'reported_date', label: '回報日' }, { key: 'body_part', label: '部位' },
+    { key: 'status', label: '最嚴重狀態', fmt: (v) => ui.STATUS[v] || v },
+    { key: 'resolved_date', label: '回歸', fmt: (v) => v || '未回歸' },
+  ], { rows: injuries, sortKey: 'reported_date', empty: '沒有傷病紀錄' });
+}
+
+function render(store) {
+  const el = document.getElementById('content');
+  const id = ui.param('id');
+  if (id) renderPlayer(store, el, id); else { document.title = '球員 - NBA 資料整理系統'; renderOverview(store, el); }
+}
+
+let searchReady = false;
+ui.boot({
+  active: 'player',
+  tables: ['teams', 'players', 'games', 'player_game_stats'],
+  optional: ['roster_stints', 'contracts', 'player_advanced_stats', 'advanced_metrics', 'injuries', 'suspensions', 'discipline_events'],
+  render: (store) => { if (!searchReady) { setupSearch(store); searchReady = true; } render(store); },
+});
+</script>
+</body>
+</html>
