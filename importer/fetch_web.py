@@ -12,6 +12,8 @@
   Basketball-Reference - 各隊薪資 /teams/<隊>/<年>.html、進階數據 /leagues/NBA_<年>_advanced.html
                          （網站限制每分鐘 20 次請求，這裡每次間隔 4 秒）
   Pro Sports Transactions - 因傷缺陣 / 回歸的異動紀錄（Missed games due to injury）
+  RealGM - 未來 7 屆選秀權誰持有（/nba/draft/future_drafts/summary/<年>，7 頁；進行中的賽季才抓，--refresh 時超過 1 天重抓）
+           抓不到不會中斷更新：transform_extra.py 會退回「各隊自己的籤」
 """
 import argparse
 import random
@@ -139,10 +141,63 @@ def fetch_injury_reports(season: str, limit: int = 0):
     print(f"  完成；找不到報告的日子 {len(miss)} 天" + (f"（例：{miss[:5]}）" if miss else ""))
 
 
+REALGM_HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+    "Accept-Language": "en-US,en;q=0.9,zh-TW;q=0.8",
+    "Referer": "https://basketball.realgm.com/nba/draft/future_drafts",
+}
+
+
+def _realgm_get(url):
+    """RealGM 會擋 Python requests（403）：有裝 curl_cffi 就用它模仿 Chrome 連線，沒有就用 requests + 瀏覽器標頭"""
+    try:
+        from curl_cffi import requests as creq  # py -m pip install curl_cffi
+        r = creq.get(url, headers=REALGM_HEADERS, impersonate="chrome", timeout=60)
+    except ImportError:
+        r = requests.get(url, headers=REALGM_HEADERS, timeout=60)
+    r.raise_for_status()
+    r.encoding = "utf-8"
+    return r.text
+
+
+def fetch_realgm_picks(season: str, refresh: bool = False, years: int = 7):
+    """
+    未來選秀權（交易會改變持有者，所以進行中的賽季每天重抓）；失敗只印警告，舊的快取留著繼續用
+    被擋（403）時：py -m pip install curl_cffi 再跑一次；或用瀏覽器打開網址、另存成 raw/web/realgm_future_<年>.html
+    """
+    first = int(season[:4]) + 1
+    got, blocked = [], False
+    for y in range(first, first + years):
+        path = RAW / f"realgm_future_{y}.html"
+        fresh = path.exists() and time.time() - path.stat().st_mtime < 86400
+        if path.exists() and (fresh or not refresh):
+            got.append(y)
+            continue
+        try:
+            html = _realgm_get(f"https://basketball.realgm.com/nba/draft/future_drafts/summary/{y}")
+            if f"{y} NBA Draft Picks" not in html:
+                raise RuntimeError("頁面裡沒有選秀權表格")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(html, encoding="utf-8")
+            got.append(y)
+            time.sleep(3 + random.uniform(0, 1))
+        except Exception as e:
+            blocked |= "403" in str(e)
+            old = "（沿用上次抓到的）" if path.exists() else "（這一年先放各隊自己的籤）"
+            print(f"  ! RealGM {y} 選秀權抓不到：{e}{old}")
+            if path.exists():
+                got.append(y)
+    print(f"[realgm] 未來選秀權 {len(got)}/{years} 年" + (f"：{got[0]}~{got[-1]}" if got else ""))
+    if blocked:
+        print("  RealGM 擋掉了程式連線（403）。py -m pip install curl_cffi 後再跑一次；"
+              "還是不行就用瀏覽器打開上面的網址，另存成 importer/raw/web/realgm_future_<年>.html")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--season", required=True)
-    ap.add_argument("--only", choices=["bbref", "injuries", "injury_report"])
+    ap.add_argument("--only", choices=["bbref", "injuries", "injury_report", "realgm_picks"])
     ap.add_argument("--limit", type=int, default=0, help="injury_report 只抓前幾天（測試用）")
     ap.add_argument("--refresh", action="store_true", help="進行中的賽季：重抓會變動的網頁")
     a = ap.parse_args()
@@ -153,6 +208,8 @@ def main():
         return
     if a.only in (None, "bbref"):
         fetch_bbref(a.season)
+    if a.only == "realgm_picks" or (a.only is None and a.season == __import__("league_config").CURRENT):
+        fetch_realgm_picks(a.season, a.refresh)
     if a.only == "injuries":  # Pro Sports Transactions 會擋程式（403），預設不跑，改用 injury_report
         fetch_injuries(a.season)
     print("完成 -> 下一步：py transform_extra.py --season", a.season)

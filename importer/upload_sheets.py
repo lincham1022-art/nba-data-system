@@ -45,7 +45,7 @@ ALL_TABLES = ("games,player_game_stats,players,roster_stints,contracts,player_ad
 TEXT_COLS = {"season_id", "game_type", "first_name", "last_name", "position", "country",
              "start_reason", "end_reason", "game_date", "birth_date", "start_date", "end_date",
              "rule_code", "phase", "description", "name", "role", "category", "source",
-             "first_game_date", "last_game_date", "award"}
+             "first_game_date", "last_game_date", "award", "note"}
 META_HEADER = ["table_name", "season_id", "start_row", "end_row", "row_count", "last_updated"]
 
 
@@ -123,6 +123,12 @@ def main():
             ws.freeze(rows=1)
             print(f"  新建分頁 {name}")
         header = ws.row_values(1)
+        if header != cols and header == cols[:len(header)]:  # CSV 在最後面多了新欄位（例如 draft_picks.note）-> 自動補欄名
+            if ws.col_count < len(cols):
+                ws.add_cols(len(cols) - ws.col_count)
+            ws.update([cols], "A1", value_input_option="RAW")
+            print(f"  {name} 新增欄位：{'、'.join(cols[len(header):])}")
+            header = cols
         if header != cols:
             sys.exit(f"{name} 第 1 列欄位與 CSV 不一致\n  試算表：{header}\n  CSV：{cols}")
         values = [[typed(c, r[c]) for c in cols] for r in rows]

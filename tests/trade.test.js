@@ -193,6 +193,21 @@ test('還沒辦的選秀（進行中賽季的下一屆）：標籤不顯示順�
   } finally { delete globalThis.NBA; }
 });
 
+test('RealGM 條件原文 -> 簡短中文', () => {
+  assert.strictEqual(T.pickCondition(''), '');
+  assert.strictEqual(T.pickCondition('Own*'), '');
+  assert.strictEqual(T.pickCondition('1-4 Own'), '1-4 順位才留下');
+  assert.strictEqual(T.pickCondition('NYK 1-16'), '1-16 順位才拿到');
+  assert.strictEqual(T.pickCondition('Own or HOU (via HOU swap for BRK)'), '含互換權');
+  assert.strictEqual(T.pickCondition('Less favorable of MIL and NOP if either or both 5-30 (via NOP)'), '條件籤');
+  assert.strictEqual(T.pickCondition('CLE (via ATL to MIN)'), '');
+  const store = { team: (id) => ({ abbr: { 1: 'NYK' }[id] || '?' }) };
+  globalThis.NBA = { DEFAULT_SEASON: '2026-27' };
+  try {
+    assert.strictEqual(T.pickLabel(store, { year: 2027, round: 1, original_team_id: 1, note: 'NYK 1-16' }, 2), '2027 第 1 輪・NYK 籤（1-16 順位才拿到）');
+  } finally { delete globalThis.NBA; }
+});
+
 test('preview：沒選資產 / 同一隊 / 規則缺漏', async () => {
   const { store } = await loadStore();
   const st = T.scenarioState(store, 1), rl = T.rules(store);

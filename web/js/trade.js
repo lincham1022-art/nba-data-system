@@ -59,7 +59,7 @@
   /** 選秀權：pick_id = 年份 * 100 + 順位（transform_extra.py） */
   function pickInfo(r) {
     const id = Number(r.pick_id), year = Number(r.year);
-    return { pick_id: id, year, round: Number(r.round), overall: id - year * 100, original_team_id: Number(r.original_team_id) };
+    return { pick_id: id, year, round: Number(r.round), overall: id - year * 100, original_team_id: Number(r.original_team_id), note: String(r.note || '') };
   }
 
   /**
@@ -132,10 +132,24 @@
     const cur = g.NBA && g.NBA.DEFAULT_SEASON; // 進行中的賽季（datastore.js）；Node 測試沒有 -> 一律用舊標籤
     if (cur && info.year >= firstTradablePickYear(cur)) {
       const own = info.original_team_id ? store.team(info.original_team_id).abbr : '';
-      return `${info.year} 第 ${info.round} 輪${own ? `・${own} 籤` : ''}`;
+      const cond = pickCondition(info.note);
+      return `${info.year} 第 ${info.round} 輪${own ? `・${own} 籤` : ''}${cond ? `（${cond}）` : ''}`;
     }
     const orig = info.original_team_id && info.original_team_id !== ownerId ? `（原 ${store.team(info.original_team_id).abbr}）` : '';
     return `${info.year} 第 ${info.round} 輪 #${info.overall}${orig}`;
+  }
+
+  /** RealGM 條件原文 -> 簡短中文（完整原文放在畫面的小字與滑過說明） */
+  function pickCondition(note) {
+    const n = String(note || '').trim();
+    if (!n || /^Own\*?$/.test(n)) return '';
+    let m = n.match(/^(\d+-\d+) Own\b/);
+    if (m) return `${m[1]} 順位才留下`;
+    m = n.match(/^[A-Z]{3} (\d+-\d+)\b/);
+    if (m) return `${m[1]} 順位才拿到`;
+    if (/swap/i.test(n)) return '含互換權';
+    if (/favorable|\bif\b|cannot be/i.test(n)) return '條件籤';
+    return '';
   }
 
   /* ---------- 稅線：與 Code.gs 的 payrollTier_ / salaryMatch_ 同一套規則 ---------- */
@@ -370,6 +384,6 @@
     }
   }
 
-  return { rules, scenarios, scenarioState, scenarioTeams, teamAssets, pickLabel, pickInfo, preview, toAssets, describeTrade, gasPost, money, REQUIRED_RULES,
+  return { rules, scenarios, scenarioState, scenarioTeams, teamAssets, pickLabel, pickCondition, pickInfo, preview, toAssets, describeTrade, gasPost, money, REQUIRED_RULES,
     payrollTier, salaryMatch, TIER_LABEL, leaguePayroll, seasonOfDate, firstTradablePickYear, MAX_TEAMS_DEFAULT, newSel, defaultTo, toggle, setDest, setTeam, addTeam, removeTeam };
 });

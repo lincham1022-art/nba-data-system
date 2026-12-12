@@ -160,7 +160,8 @@ function render(store) {
         p.salary === null ? '<span class="muted" title="沒有本季合約資料（多半是雙向合約），不佔 15 人名額">無合約・不佔名額</span>' : money(p.salary), `${esc(p.player.position || '')} ${badges(p.player_id)}`,
         ui.avatar(p.player.name, team, 32, p.player_id))).join('')
         || '<div class="empty">沒有球員</div>'}
-        <h3>選秀權</h3>${a.picks.map((p) => row('pick', p.pick_id, esc(T.pickLabel(store, p, tid)), '', '')).join('')
+        <h3>選秀權</h3>${a.picks.map((p) => row('pick', p.pick_id, esc(T.pickLabel(store, p, tid)), '',
+          p.note && T.pickCondition(p.note) ? `<span class="muted pick-note" title="${esc(p.note)}">${esc(p.note.length > 90 ? p.note.slice(0, 88) + '…' : p.note)}</span>` : '')).join('')
         || '<div class="empty">沒有選秀權</div>'}</div></section>`;
   };
 

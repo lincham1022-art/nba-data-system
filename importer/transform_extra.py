@@ -28,9 +28,10 @@ raw/（逐回合犯規、選秀、網頁表格）-> out/ 其餘資料表 CSV
 限制（報告要註明）
   事後被聯盟撤銷的技術犯規，逐回合紀錄看不出來 -> rescinded 預設 FALSE，知道的請手動改
   draft_picks 的 original_team 無法從官方選秀資料得知 -> 先填與 current_team 相同
-  進行中的賽季 -> 另外放「各隊自己的未來 7 屆首輪、次輪籤」（NBA 最多可交易 7 年後的籤；pick_id = 年份*100 + 序號，
-    序號依球隊縮寫排，不是順位；下一屆選秀辦完、抓到 draft_<年>.json 後那一屆自動換成真實順位）。
-    真實世界已經交易掉的未來籤不知道，一律算原隊持有
+  進行中的賽季 -> 另外放未來 7 屆的選秀權（NBA 最多可交易 7 年後的籤），誰持有哪一隊的籤用 RealGM 的真實資料
+    （fetch_web.py 抓 raw/web/realgm_future_<年>.html，解析見 realgm_picks.py；條件、保護寫在 note）；
+    某一年沒抓到 RealGM 頁面 -> 退回「各隊自己的首輪、次輪」。pick_id = 年份*100 + 序號，不是順位；
+    下一屆選秀辦完、抓到 draft_<年>.json 後那一屆自動換成真實順位
 """
 import argparse
 import csv
@@ -55,7 +56,7 @@ COLS = {
                     "trigger_event_id"],
     "injuries": ["injury_id", "player_id", "reported_date", "body_part", "status", "expected_return",
                  "resolved_date"],
-    "draft_picks": ["pick_id", "year", "round", "original_team_id", "current_team_id"],
+    "draft_picks": ["pick_id", "year", "round", "original_team_id", "current_team_id", "note"],
     "coaches": ["staff_id", "season_id", "team_id", "coach_id", "name", "role", "category", "sort_order",
                 "wins", "losses", "playoff_wins", "playoff_losses", "first_game_date", "last_game_date", "source"],
     "award_votes": ["vote_id", "season_id", "award", "player_id", "rank", "first_place", "points_won", "points_max", "share"],
@@ -580,10 +581,17 @@ def build_draft(season, teams):
     elif season != CURRENT:
         return None
     if season == CURRENT:
-        # 進行中的賽季：還沒辦的各屆（下一屆辦完就從後一屆開始）各隊自己的籤
+        # 進行中的賽季：還沒辦的各屆（下一屆辦完就從後一屆開始）；有 RealGM 頁面就用真實持有者，沒有就退回各隊自己的籤
+        from realgm_picks import picks_for_year
+        ids = {abbr: t["id"] for abbr, t in teams.items()}
         first = year + 1 if p.exists() else year
+        real, fallback = [], []
         for y in range(first, year + FUTURE_DRAFTS):
-            out += future_picks(y, teams)
+            page = RAW / "web" / f"realgm_future_{y}.html"
+            rows = picks_for_year(page.read_text(encoding="utf-8"), y, ids) if page.exists() else []
+            (real if rows else fallback).append(y)
+            out += rows or future_picks(y, teams)
+        print(f"  未來選秀權：RealGM 真實資料 {real or '無'}" + (f"；沒抓到、改放各隊自己的籤 {fallback}" if fallback else ""))
     return sorted(out, key=lambda x: x["pick_id"])
 
 

@@ -16,7 +16,7 @@ for (let i = 0; i < 14; i++) {
   add('contracts', [[i * 2 + 1, 100 + i, A, '2025-26', i ? 10e6 : 40e6], [i * 2 + 2, 200 + i, B, '2025-26', i ? 10e6 : 35e6]]);
 }
 add('roster_stints', [[99, 150, A, '2025-10-21', '2025-12-01', 'OTHER', 'WAIVE']]); // 已離隊，不該被複製
-add('draft_picks', [[202601, 2026, 1, A, A], [202602, 2026, 1, B, B]]); // pick_id = 年份*100+順位（2026 選秀在 2025-26 還能交易）
+add('draft_picks', [[202601, 2026, 1, A, A, ''], [202602, 2026, 1, B, B, '']]); // pick_id = 年份*100+順位（2026 選秀在 2025-26 還能交易）
 [['ROSTER_MIN',13],['ROSTER_MAX',15],['SALARY_MATCH_PCT',125],['TECH_SUSPENSION',16],['FLAGRANT_SUSPENSION',6]].forEach(([k,v]) => add('league_rules', [['2025-26', k, 'Regular', v, '']]));
 add('injuries', [[1, 200, '2026-02-01', 'Ankle', 'out', '2026-03-01', '']]);
 for (let i = 0; i < 15; i++) add('discipline_events', [[i + 1, 200, 22500001 + i, '2025-26', 'Regular', 'technical', 0, i === 14, '2026-01-0' + (i % 9 + 1)]]);
