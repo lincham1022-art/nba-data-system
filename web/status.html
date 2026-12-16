@@ -29,8 +29,22 @@ const EDIT_TABLES = ['scenario_injuries', 'scenario_discipline'];
 const teamTag = (t) => (t ? esc(t.abbr) : '-');
 
 /* 這一頁的暫存狀態（表單、通知、兩段確認） */
-let form = null;      // { kind: 'injury' | 'discipline', mode: 'add' | 'edit', row, pid }
-let notice = null, busy = false, armed = '';
+let form = null;      // { kind: 'injury' | 'discipline', mode: 'add' | 'edit', row, pid, input }（input：使用者打到一半的值，重畫時填回去）
+let notice = null, busy = false, armed = '', armedAt = 0;
+// 兩段確認：變紅之後至少隔 CONFIRM_MIN_MS 的那一下才算確定（雙擊的第二下不算，避免一次雙擊就直接刪除／還原）
+const CONFIRM_MIN_MS = 400;
+
+/** 表單欄位的值存進 form.input，畫面重畫（寫入中、確認計時、後端擋下）後填回去；儲存成功或取消時 form = null 才清掉 */
+function keepInputs(box) {
+  if (!form) return;
+  const input = form.input = form.input || {};
+  box.querySelectorAll('input[id], select[id]').forEach((x) => {
+    if (x.id in input && (x.tagName !== 'SELECT' || [...x.options].some((o) => o.value === input[x.id]))) x.value = input[x.id];
+    const save = () => { if (form && form.input === input) input[x.id] = x.value; };
+    x.addEventListener('input', save);
+    x.addEventListener('change', save);
+  });
+}
 
 function render(store) {
   const el = document.getElementById('content');
@@ -125,7 +139,7 @@ function render(store) {
     } catch (e) { notice = { cls: 'bad', text: e.message }; }
     busy = false; armed = ''; render(store);
   }
-  const arm = (k) => { armed = k; setTimeout(() => { if (armed === k) { armed = ''; render(store); } }, 4000); };
+  const arm = (k) => { armed = k; armedAt = Date.now(); setTimeout(() => { if (armed === k) { armed = ''; render(store); } }, 4000); };
   /** 兩段確認的按鈕：第一次按變紅「再按一次」 */
   const confirmBtn = (key, label, cls = 'ghost sm') => `<button class="${armed === key ? 'danger sm armed' : cls}" data-act="${esc(key)}"${dis(!canEdit, noEditWhy)}>${armed === key ? '再按一次確定' : label}</button>`;
 
@@ -234,6 +248,7 @@ function render(store) {
     scope.querySelectorAll(`[data-act^="${prefix}"]`).forEach((b) => { b.onclick = () => {
       const key = b.dataset.act;
       if (armed !== key) { arm(key); render(store); return; }
+      if (Date.now() - armedAt < CONFIRM_MIN_MS) return; // 雙擊的第二下：不算確定
       fn(key.slice(prefix.length));
     }; });
   }
@@ -256,6 +271,7 @@ function render(store) {
       </div>
       <div class="toolbar"><button id="i-save"${dis(!canEdit, noEditWhy)}>儲存</button><button class="ghost" id="i-cancel">取消</button>
         <span class="muted">後端會再檢查一次：球員存在、日期格式、回歸日要晚於回報日。</span></div></div>`;
+    keepInputs(box);
     document.getElementById('i-cancel').onclick = () => { form = null; render(store); };
     document.getElementById('i-save').onclick = () => {
       const g = (id) => document.getElementById(id).value.trim();
@@ -285,6 +301,7 @@ function render(store) {
       </div>
       <div class="toolbar"><button id="d-save"${dis(!canEdit || !games.length, games.length ? noEditWhy : '先選球員和比賽')}>儲存</button><button class="ghost" id="d-cancel">取消</button>
         <span class="muted">日期與賽別跟著比賽；點數由類型決定（一級 1 點、二級 2 點）。存好後自動禁賽會重新推算。</span></div></div>`;
+    keepInputs(box);
     document.getElementById('d-cancel').onclick = () => { form = null; render(store); };
     document.getElementById('d-player').onchange = (e) => { form.pid = pidOf(e.target.value); render(store); };
     document.getElementById('d-save').onclick = () => {

@@ -18,3 +18,7 @@ importer/local_settings.json
 importer/logs/
 
 previews/
+
+# UI 稽核的截圖與執行結果（tests/ui_audit 的腳本重跑就會產生）
+tests/ui_audit/shots/
+tests/ui_audit/results/
