@@ -423,6 +423,42 @@ test('gasPost：網址空白、連不到、回傳不是 JSON、成功', async ()
   assert.strictEqual(seen[1].body, '{"action":"ping"}');
 });
 
+// 會卡住的 fetch：只有被 abort 才結束（模擬 Apps Script 不回）
+const hanging = (calls) => (u, o) => { calls.push(JSON.parse(o.body).action); return new Promise((_, rej) => o.signal.addEventListener('abort', () => { const e = new Error('aborted'); e.name = 'AbortError'; rej(e); })); };
+
+test('gasPost 逾時：寫入不自動重送，訊息提醒先確認有沒有寫進去', async () => {
+  const calls = [], slow = [];
+  await assert.rejects(() => T.gasPost('https://x/exec', { action: 'submitTrade' }, hanging(calls), { timeoutMs: 60, slowMs: 20, onSlow: (t) => slow.push(t) }),
+    /沒有回應，不知道這次有沒有寫進去。系統不會自動重送/);
+  assert.deepStrictEqual(calls, ['submitTrade'], '只送一次');
+  assert.strictEqual(slow.length, 2);
+  assert.ok(/還在等伺服器回應.*不會自動重送/.test(slow[0]), slow[0]);
+  assert.strictEqual(slow[1], '', '結束時收掉提示');
+  for (const a of ['createScenario', 'resetScenario', 'saveEdit', 'revertEdit', 'setTeam', 'testWrite']) {
+    const c = [];
+    await assert.rejects(() => T.gasPost('https://x/exec', { action: a }, hanging(c), { timeoutMs: 20, onSlow: () => {} }), /不會自動重送/, a);
+    assert.strictEqual(c.length, 1, a);
+  }
+});
+
+test('gasPost 逾時：只讀的 action（validateTrade）訊息不提寫入；快的請求不會出現慢提示', async () => {
+  const calls = [];
+  await assert.rejects(() => T.gasPost('https://x/exec', { action: 'validateTrade' }, hanging(calls), { timeoutMs: 30, onSlow: () => {} }),
+    (e) => /沒有回應，請過一下再試一次/.test(e.message) && !/寫進去/.test(e.message));
+  assert.strictEqual(calls.length, 1);
+  const slow = [];
+  await T.gasPost('https://x/exec', { action: 'ping' }, async () => ({ text: async () => '{"ok":true}' }), { slowMs: 50, onSlow: (t) => slow.push(t) });
+  await new Promise((r) => setTimeout(r, 80));
+  assert.deepStrictEqual(slow, []);
+});
+
+test('WRITE_ACTIONS 跟 gas/Code.gs 一致', () => {
+  const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'gas', 'Code.gs'), 'utf8');
+  const m = src.match(/const WRITE_ACTIONS = (\[[^\]]*\])/);
+  assert.ok(m, 'Code.gs 找不到 WRITE_ACTIONS');
+  assert.deepStrictEqual(T.WRITE_ACTIONS.slice().sort(), JSON.parse(m[1].replace(/'/g, '"')).sort());
+});
+
 (async () => {
   let pass = 0, fail = 0;
   for (const [name, fn] of tests) {

@@ -159,10 +159,10 @@ const go = async (page, p) => { await page.goto(L.BASE + p, { waitUntil: 'domcon
       await L.sleep(1500); await L.shot(page, 'repro_slow_mobile', false);
       log('  1.5s status:', await L.status(page));
     });
-    await withPage(browser, { gasMode: 'hang' }, 'Apps Script 完全不回（45 秒逾時要多久才有訊息）', async ({ page }) => {
+    await withPage(browser, { gasMode: 'hang' }, 'Apps Script 完全不回（多久才有最終錯誤訊息）', async ({ page }) => {
       const t0 = Date.now();
       await page.goto(L.BASE + 'daily.html', { waitUntil: 'domcontentloaded' });
-      const ok = await page.waitForFunction(() => /失敗|沒有回應/.test(document.getElementById('status').textContent), null, { timeout: 120000 }).then(() => true).catch(() => false);
+      const ok = await page.waitForFunction(() => /讀取失敗/.test(document.getElementById('status').textContent), null, { timeout: 120000 }).then(() => true).catch(() => false);
       log(`  出現錯誤訊息=${ok} 經過 ${Math.round((Date.now() - t0) / 1000)} 秒：${(await L.status(page)).slice(0, 120)}`);
       await L.shot(page, 'repro_hang', false);
     });

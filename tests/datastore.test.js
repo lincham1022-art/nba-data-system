@@ -767,6 +767,31 @@ test('Apps Script 逾時：中止後重試一次，第二次成功就正常', as
   assert.strictEqual(store.teams().length, 3);
 });
 
+test('Apps Script 讀取逾時：第一次 20 秒、重試 40 秒；慢的時候通知畫面；兩次都逾時給看得懂的訊息', async () => {
+  const s0 = new DataStore({ gasUrl: 'https://script.google.com/macros/s/TEST/exec', cache: memoryCache() });
+  assert.deepStrictEqual([s0.client.timeoutMs, s0.client.retryTimeoutMs, s0.client.slowMs], [20000, 40000, 8000]);
+  const calls = [], slow = [];
+  const hang = (url, opt) => { calls.push(Date.now()); return new Promise((_, rej) => opt.signal.addEventListener('abort', () => { const e = new Error('aborted'); e.name = 'AbortError'; rej(e); })); };
+  const store = new DataStore({ gasUrl: 'https://script.google.com/macros/s/TEST/exec', season: '2025-26', cache: memoryCache(), fetchImpl: hang, onSlow: (x) => slow.push(x) });
+  Object.assign(store.client, { timeoutMs: 40, retryTimeoutMs: 80, slowMs: 15 });
+  const warn = console.warn; console.warn = () => {};
+  let err;
+  try { await store.load(['teams']); } catch (e) { err = e; } finally { console.warn = warn; }
+  assert.ok(err && /伺服器（Apps Script）沒有回應：等了 0 秒、重試又等 0 秒/.test(err.message) && /重新抓資料/.test(err.message), err && err.message);
+  assert.strictEqual(calls.length, 2, '讀取逾時會重試一次');
+  assert.ok(calls[1] - calls[0] >= 35, '第二次是在第一次逾時之後');
+  assert.deepStrictEqual(slow.map((x) => `${x.waiting}/${x.retrying}`), ['true/false', 'false/false', 'true/true', 'false/false']);
+});
+
+test('Apps Script 讀取很快：不會出現「還在等」通知', async () => {
+  const slow = [];
+  const store = new DataStore({ gasUrl: 'https://script.google.com/macros/s/TEST/exec', season: '2025-26', cache: memoryCache(), fetchImpl: mockGas(makeSheets()), onSlow: (x) => slow.push(x) });
+  store.client.slowMs = 30;
+  await store.load(['teams']);
+  await new Promise((r) => setTimeout(r, 60));
+  assert.deepStrictEqual(slow, []);
+});
+
 test('Apps Script 回報缺分頁：從訊息找出是哪張，其他沙盒表照樣合併讀', async () => {
   const sheets = makeSheets();
   delete sheets.scenario_discipline;

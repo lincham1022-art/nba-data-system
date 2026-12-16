@@ -277,6 +277,15 @@
     el.className = 'status' + (bad ? ' bad' : '');
     el.textContent = msg;
   }
+  /** 狀態列尾巴的「伺服器很慢」提示：text 空白 = 收掉（讀取、寫入共用；寫入見 trade.js gasPost） */
+  function slowNotice(text) {
+    const st = document.getElementById('status');
+    if (!st) return;
+    let tag = st.querySelector('.st-slow');
+    if (!text) { if (tag) tag.remove(); return; }
+    if (!tag) { tag = document.createElement('span'); tag.className = 'st-warn st-slow'; tag.setAttribute('role', 'status'); st.appendChild(tag); }
+    tag.textContent = text;
+  }
   /** 狀態列：賽季與更新時間正常顯示，毫秒、快取、請求數等技術資訊放低調的 span */
   function setStatusParts(main, tech) {
     const el = document.getElementById('status');
@@ -343,7 +352,7 @@
     const showProgress = () => {
       if (booted) return;
       const wait = [...pending].map((t) => `${names[t] || t}${batches[t] ? `（${batches[t]}）` : ''}`);
-      const msg = `讀取資料… ${totalTables - pending.size}/${totalTables} 張${wait.length ? `，等待：${wait.slice(0, 4).join('、')}${wait.length > 4 ? ` 等 ${wait.length} 張` : ''}` : ''}`;
+      const msg = `讀取資料… ${totalTables - pending.size}/${totalTables} 張${wait.length ? `，等待：${wait.slice(0, 4).join('、')}${wait.length > 4 ? ` 等 ${wait.length} 張` : ''}` : ''}${slowNote ? `｜${slowNote}` : ''}`;
       setStatus(msg);
       if (loading) loading.text(msg);
     };
@@ -354,12 +363,20 @@
       if (booted || !box || !NBA.motion) return;
       loading = NBA.motion.loader(box, { title: pageLabel().title || '讀取資料', text: document.getElementById('status').textContent });
     }, 150);
+    // 伺服器回應很慢（任一請求等超過 8 秒、或第一次逾時正在重試）：狀態列先說一聲，不要讓人以為當掉
+    let slowNote = '';
+    const onSlow = ({ waiting, retrying }) => {
+      slowNote = waiting ? (retrying ? '伺服器第一次沒有回應，重試中…' : '還在等伺服器回應…') : '';
+      if (!booted) showProgress();
+      else slowNotice(slowNote); // 畫面已經出來之後的讀取（例如查詢頁執行、換頁內重讀）
+    };
     const stopLoading = () => { clearTimeout(loadingTimer); if (loading) { loading.stop(); loading = null; } };
     const store = new NBA.DataStore({
       sheetId: c.sheetId, apiKey: c.apiKey, gasUrl: c.gasUrl, season: c.season,
       metaTtl: 10 * 60e3, swr: true, // 10 分鐘內換頁直接用快取；更久的先畫舊的，再到背景檢查有沒有新資料
       onProgress: (p) => { if (p.total > 1) batches[p.table] = `${p.done}/${p.total} 批`; showProgress(); },
       onTable: (name) => { pending.delete(name); showProgress(); },
+      onSlow,
       log: (m) => console.log('[DataStore]', m),
     });
     const t0 = performance.now();
@@ -451,5 +468,5 @@
   /** 今日之星等卡片：球隊色底 */
   const tint = (team) => ` style="--tc:${teamColor(team)}"`;
 
-  NBA.ui = { motionReady, pageLabel, numUnits, segs, statMain, statExtra, tint, headshot, teamLogo, imagesOn, avatar, teamColor, TEAM_COLOR, sandboxId, setSandbox, applySandbox, sandboxBar, seasonOfDate, SANDBOX_TABLES, boot, config, esc, fmt, age, link, matchup, statLine, shooting, param, go, table, setStatus, GAME_TYPE, STATUS, isNil };
+  NBA.ui = { slowNotice, motionReady, pageLabel, numUnits, segs, statMain, statExtra, tint, headshot, teamLogo, imagesOn, avatar, teamColor, TEAM_COLOR, sandboxId, setSandbox, applySandbox, sandboxBar, seasonOfDate, SANDBOX_TABLES, boot, config, esc, fmt, age, link, matchup, statLine, shooting, param, go, table, setStatus, GAME_TYPE, STATUS, isNil };
 })();

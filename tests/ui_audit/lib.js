@@ -50,13 +50,18 @@ async function open(browser, o = {}) {
   }, { ls, intro: !!o.intro });
 
   const rec = { console: [], pageerror: [], failed: [], http: [], blocked: [], gas: gas.log };
+  // 「不回應」的請求等到 context 關掉就放掉（不然 node 要多等 10 分鐘才結束）
+  // （ctx.close() 會等 route 處理完，所以要在呼叫 close 時就先放掉，不能等 close 事件）
+  let markClosed; const closed = new Promise((r) => { markClosed = r; });
+  const origClose = ctx.close.bind(ctx); ctx.close = (...x) => { markClosed(); return origClose(...x); };
   await ctx.route('**/*', async (route) => {
     const req = route.request();
     const u = new URL(req.url());
     if (u.hostname === 'script.google.com') {
       if (o.gasDelay) await sleep(o.gasDelay);
       const mode = typeof o.gasMode === 'function' ? o.gasMode(req) : (o.gasMode || 'ok');
-      if (mode === 'hang') { await sleep(600000); return route.abort().catch(() => {}); }
+      if (mode === 'hang') { // 計時器 unref：不要因為它讓 node 結束不了
+        await Promise.race([new Promise((r) => setTimeout(r, 600000).unref()), closed]); return route.abort().catch(() => {}); }
       if (mode === 'abort') return route.abort('connectionrefused');
       if (mode === 'http500') return route.fulfill({ status: 500, contentType: 'text/html', body: '<html>Internal error</html>', headers: { 'access-control-allow-origin': '*' } });
       if (mode === 'html') return route.fulfill({ status: 200, contentType: 'text/html', body: '<!DOCTYPE html><html><body>Sign in - Google Accounts</body></html>', headers: { 'access-control-allow-origin': '*' } });

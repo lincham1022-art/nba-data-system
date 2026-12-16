@@ -208,14 +208,19 @@
   const quote = (name) => `'${String(name).replace(/'/g, "''")}'`;
 
   class SheetsClient {
-    constructor({ sheetId, apiKey, gasUrl, fetchImpl } = {}) {
+    constructor({ sheetId, apiKey, gasUrl, fetchImpl, onSlow } = {}) {
       this.sheetId = sheetId;
       this.apiKey = apiKey;
       this.gasUrl = gasUrl;
       this.fetch = fetchImpl || ((...a) => fetch(...a));
       this.requests = 0;
       this.bytes = 0;
-      this.timeoutMs = 45000; // 單一請求逾時（中止後重試一次）
+      // 讀取逾時（只有讀取會自動重試；寫入在 trade.js 的 gasPost，逾時不重試）
+      this.timeoutMs = 20000;      // 第一次：20 秒沒回應就中止，馬上重試
+      this.retryTimeoutMs = 40000; // 重試：給久一點（Apps Script 冷啟動、Google 忙）
+      this.slowMs = 8000;          // 任一請求等超過這麼久 -> onSlow 通知畫面「還在等伺服器回應…」
+      this.onSlow = onSlow || null; // ({ waiting, retrying }) => void
+      this._slow = 0;
       this.maxParallel = 4; // 同時最多幾個請求（Apps Script 每人同時執行上限 30，留餘裕）
       this._active = 0;
       this._queue = [];
@@ -256,28 +261,50 @@
     }
 
     /** 經 Apps Script 代讀：POST text/plain（簡單請求，不會有 CORS 預檢），回傳格式同 Sheets API */
-    /** 一次 POST；超過 timeoutMs 沒回應就中止（Apps Script 偶爾會卡住不回） */
-    async _gasPost(ranges) {
+    /** 還在等的慢請求數變了 -> 通知畫面（0 -> 1 顯示提示、1 -> 0 收掉） */
+    _slowChange(delta, retrying) {
+      const before = this._slow;
+      this._slow = Math.max(0, this._slow + delta);
+      if (!this.onSlow) return;
+      try {
+        if (this._slow > 0 && (before === 0 || retrying)) this.onSlow({ waiting: true, retrying: !!retrying });
+        else if (this._slow === 0 && before > 0) this.onSlow({ waiting: false, retrying: false });
+      } catch (e) { /* 畫面的事，不影響讀取 */ }
+    }
+
+    /** 一次 POST；超過 ms 沒回應就中止（Apps Script 偶爾會卡住不回）；等超過 slowMs 先通知畫面 */
+    async _gasPost(ranges, ms = this.timeoutMs, attempt = 1) {
       const ac = typeof AbortController !== 'undefined' ? new AbortController() : null;
-      const timer = ac ? setTimeout(() => ac.abort(), this.timeoutMs) : null;
+      const timer = ac ? setTimeout(() => ac.abort(), ms) : null;
+      let slow = false;
+      // 重試本身就代表已經等很久了：一開始就算慢請求
+      const markSlow = () => { slow = true; this._slowChange(1, attempt > 1); };
+      const slowTimer = attempt > 1 ? (markSlow(), null) : setTimeout(markSlow, this.slowMs);
       try {
         const res = await this.fetch(this.gasUrl, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
           body: JSON.stringify({ action: 'batchGet', ranges }), redirect: 'follow', signal: ac ? ac.signal : undefined });
         return { res, text: await res.text() };
-      } finally { if (timer) clearTimeout(timer); }
+      } finally {
+        if (timer) clearTimeout(timer);
+        if (slowTimer) clearTimeout(slowTimer);
+        if (slow) this._slowChange(-1);
+      }
     }
 
     async _gasBatchGet(ranges) {
       let res, text;
       for (let attempt = 1; ; attempt++) {
         try {
-          ({ res, text } = await this._gasPost(ranges));
+          ({ res, text } = await this._gasPost(ranges, attempt === 1 ? this.timeoutMs : this.retryTimeoutMs, attempt));
           break;
         } catch (e) {
           const timeout = e && e.name === 'AbortError';
+          // 這是讀取（batchGet），重送不會改到任何資料，所以可以自動重試一次
           if (attempt < 2) { console.warn('[DataStore] Apps Script ' + (timeout ? '逾時' : '連線失敗') + '，重試一次', ranges, e); continue; }
-          throw new Error(timeout ? `Apps Script ${Math.round(this.timeoutMs / 1000)} 秒沒有回應（試過 2 次），請按「重新抓資料」`
-            : '連不到 Apps Script（網址是否正確？部署的存取權要選「所有人」）：' + e.message);
+          const sec = (x) => Math.round(x / 1000);
+          throw new Error(timeout
+            ? `伺服器（Apps Script）沒有回應：等了 ${sec(this.timeoutMs)} 秒、重試又等 ${sec(this.retryTimeoutMs)} 秒都沒有回音。可能是 Google 那邊暫時忙碌或網路不穩，請過一下再按右上角「重新抓資料」；一直這樣就到「設定」確認 Apps Script 網址。`
+            : '連不到伺服器（Apps Script），重試後還是失敗：請確認網路、Apps Script 網址是否正確、部署的存取權是否選「所有人」。（' + e.message + '）');
         }
       }
       this.requests++;
@@ -305,6 +332,7 @@
      *   cache             預設 IndexedDB（Node 測試傳 memoryCache()）
      *   fetchImpl         測試用
      *   onProgress({table, done, total})、log(msg)
+     *   onSlow({ waiting, retrying })  讀取等超過 8 秒（或正在重試）/ 全部等完
      */
     constructor(o = {}) {
       this.season = o.season || DEFAULT_SEASON;

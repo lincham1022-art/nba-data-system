@@ -88,7 +88,10 @@
       const width=990+190*(eyeZ+7)/13;
       const center=project(0,0,30)[0];
       ctx.fillStyle='#10212e';ctx.fillRect(-40,-40,880,340);
-      if(arena&&arena.naturalWidth)ctx.drawImage(arena,center-width/2,backFloor-width/3,width,width/3);
+      if(arena&&arena.complete&&arena.naturalWidth){ // 照片可能播到一半才到：到了之後 350ms 淡入
+        const a=arena.__readyAt?Math.min(1,(performance.now()-arena.__readyAt)/350):1;
+        ctx.globalAlpha=a;ctx.drawImage(arena,center-width/2,backFloor-width/3,width,width/3);ctx.globalAlpha=1;
+      }
       const ledHeight=500*.74/(14.6-eyeZ);
       ctx.fillStyle='#08172b';ctx.fillRect(-40,backFloor-ledHeight,880,ledHeight);
       ctx.font='italic 800 '+ledHeight*.48+'px Arial';ctx.textAlign='center';
@@ -373,10 +376,17 @@
     const me = document.currentScript;
     return me && me.src ? me.src.replace(/js\/motion\.js(\?.*)?$/, 'img/arena.jpg') : 'img/arena.jpg';
   })();
-  /** 載入背景照；最多等 ms 毫秒（網路慢就先播，照片到了再出現） */
-  function loadArena(ms) {
+  /** 背景照：馬上回傳 <img>，不用等；解碼完成時記下 __readyAt，畫面從那一刻開始淡入。載不到就一直沒有照片（深色背景） */
+  function arenaImage() {
     const img = new Image();
     img.src = ARENA_SRC;
+    const mark = () => { if (img.naturalWidth && !img.__readyAt) img.__readyAt = performance.now(); };
+    if (img.decode) img.decode().then(mark, () => {}); else img.onload = mark;
+    return img;
+  }
+  /** 舊介面：最多等 ms 毫秒再回傳（開場已經不用；保留給外部呼叫） */
+  function loadArena(ms) {
+    const img = arenaImage();
     const ready = img.decode ? img.decode().catch(() => {}) : new Promise((r) => { img.onload = img.onerror = r; });
     return Promise.race([ready, new Promise((r) => setTimeout(r, ms))]).then(() => img);
   }
@@ -396,19 +406,39 @@
     const esc = (v) => String(v || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
     const box = document.createElement('div');
     box.className = 'intro';
-    box.setAttribute('role', 'img');
-    box.setAttribute('aria-label', '開場動畫：第一視角快攻切入，換手過人後低掃合球');
-    box.innerHTML = `<canvas class="intro-cv" width="800" height="500"></canvas>
+    // dialog 而不是 img：role=img 裡的按鈕對螢幕閱讀器來說不存在，「跳過」會找不到
+    box.setAttribute('role', 'dialog');
+    box.setAttribute('aria-modal', 'true');
+    box.setAttribute('aria-label', '開場動畫：第一視角快攻切入，換手過人後低掃合球（按 Esc 或「跳過」略過）');
+    box.innerHTML = `<canvas class="intro-cv" width="800" height="500" aria-hidden="true"></canvas>
       <div class="intro-title"><span class="intro-eb">${esc(o.eyebrow)}</span><b>${esc(o.title)}</b><small>NBA 資料整理系統</small></div>
       <button type="button" class="intro-skip">跳過 ›</button>`;
     document.body.appendChild(box);
     document.documentElement.classList.add('intro-on');
+    // 開場期間底下的頁面不能被 Tab 到、也不會被螢幕閱讀器念到；結束時還原（原本就 inert 的不動）
+    const prevFocus = document.activeElement;
+    const inerted = [];
+    const makeInert = (el) => { if (el !== box && el.nodeType === 1 && !el.inert && !/^(SCRIPT|STYLE|LINK)$/.test(el.tagName)) { el.inert = true; inerted.push(el); } };
+    [...document.body.children].forEach(makeInert);
+    const mo = typeof MutationObserver !== 'undefined' ? new MutationObserver((list) => list.forEach((m) => m.addedNodes.forEach(makeInert))) : null;
+    if (mo) mo.observe(document.body, { childList: true }); // 開場期間才加進 body 的東西也一起
+    const skip = box.querySelector('.intro-skip');
+    try { skip.focus({ preventScroll: true }); } catch (e) { /* 舊瀏覽器 */ }
+    let restored = false;
+    const restore = () => {
+      if (restored) return; restored = true;
+      if (mo) mo.disconnect();
+      inerted.forEach((el) => { el.inert = false; });
+      document.documentElement.classList.remove('intro-on');
+      // 焦點還給開場前的元素（還在頁面上的話）；不然交給 body，不要留在快消失的「跳過」上
+      if (prevFocus && prevFocus !== document.body && prevFocus.isConnected && typeof prevFocus.focus === 'function') { try { prevFocus.focus({ preventScroll: true }); } catch (e) { /* 忽略 */ } }
+      else if (document.activeElement === skip) skip.blur();
+    };
     const canvas = box.querySelector('canvas');
     let draw;
-    return loadArena(800).then((arena) => {
-      try { draw = createDrive(canvas, arena); } catch (e) { box.remove(); document.documentElement.classList.remove('intro-on'); return undefined; }
-      return play();
-    });
+    // 不等照片：馬上開始播，照片到了在下一格自然淡入（網路慢也不會先看到一片空白）
+    try { draw = createDrive(canvas, arenaImage()); } catch (e) { restore(); box.remove(); return Promise.resolve(); }
+    return play();
     function play() { return new Promise((resolve) => {
       let frame = 0, start = 0, done = false, holdTimer = 0;
       function finish() {
@@ -416,7 +446,7 @@
         cancelAnimationFrame(frame); clearTimeout(holdTimer);
         document.removeEventListener('keydown', onKey);
         box.classList.add('out');
-        document.documentElement.classList.remove('intro-on');
+        restore(); // 淡出時底下就可以操作了
         setTimeout(() => { box.remove(); resolve(); }, 420);
       }
       function onKey(e) { if (e.key === 'Escape' || e.key === 'Enter' || e.key === ' ') { e.preventDefault(); finish(); } }

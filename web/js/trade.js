@@ -362,28 +362,59 @@
     return [...groups.values()].map((g) => `${store.team(g.from).abbr} → ${store.team(g.to).abbr}：${g.items.join('、')}`).join('；');
   }
 
-  /** POST 到 Apps Script（text/plain 是簡單請求，不會有 OPTIONS 預檢） */
-  async function gasPost(url, payload, fetchImpl) {
+  // 會寫入試算表的 action（跟 gas/Code.gs 的 WRITE_ACTIONS 一致）：逾時時「可能已經寫進去了」，訊息要提醒先確認
+  const WRITE_ACTIONS = ['testWrite', 'createScenario', 'resetScenario', 'submitTrade', 'saveEdit', 'revertEdit', 'setTeam'];
+  const GAS_POST_TIMEOUT_MS = 60000; // 寫入比讀取慢（要鎖、要寫好幾張表），給 60 秒
+  const GAS_POST_SLOW_MS = 8000;
+
+  /**
+   * POST 到 Apps Script（text/plain 是簡單請求，不會有 OPTIONS 預檢）
+   * 刻意「不」自動重試：寫入請求逾時時伺服器可能已經做完了，重送會變成重複交易／重複修改
+   * @param {object} [opts] { timeoutMs, slowMs, onSlow(text) }；onSlow 預設用 NBA.ui.slowNotice（狀態列尾巴的提示）
+   */
+  async function gasPost(url, payload, fetchImpl, opts = {}) {
     if (!url) throw new Error('還沒設定 Apps Script 網址（右上角「設定」）');
     const f = fetchImpl || ((...a) => fetch(...a));
+    const timeoutMs = opts.timeoutMs || GAS_POST_TIMEOUT_MS;
+    const ui = globalThis.NBA && globalThis.NBA.ui;
+    const onSlow = opts.onSlow || (ui && ui.slowNotice) || (() => {});
+    const isWrite = WRITE_ACTIONS.includes(payload && payload.action);
     // 寫入密碼（設定裡的 nba.writeKey）自動帶上；Apps Script 沒設 WRITE_KEY 時會忽略
     if (payload && payload.writeKey === undefined) {
       let k = '';
       try { k = (globalThis.localStorage && globalThis.localStorage.getItem('nba.writeKey')) || ''; } catch (e) { /* 無痕模式 */ }
       if (k) payload = Object.assign({}, payload, { writeKey: k.trim() });
     }
-    let res;
+    const ac = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = ac ? setTimeout(() => ac.abort(), timeoutMs) : null;
+    let slow = false;
+    const slowTimer = setTimeout(() => {
+      slow = true;
+      try { onSlow(isWrite ? '還在等伺服器回應…（寫入不會自動重送，請不要重複按）' : '還在等伺服器回應…'); } catch (e) { /* 畫面的事 */ }
+    }, opts.slowMs || GAS_POST_SLOW_MS);
+    let res, text;
     try {
-      res = await f(url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(payload), redirect: 'follow' });
+      res = await f(url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(payload), redirect: 'follow',
+        signal: ac ? ac.signal : undefined });
+      text = await res.text();
     } catch (e) {
+      if (e && e.name === 'AbortError') {
+        const sec = Math.round(timeoutMs / 1000);
+        throw new Error(isWrite
+          ? `伺服器（Apps Script）${sec} 秒沒有回應，不知道這次有沒有寫進去。系統不會自動重送（避免重複寫入）：請先按右上角「重新抓資料」看結果，確定沒有寫入再重新操作。`
+          : `伺服器（Apps Script）${sec} 秒沒有回應，請過一下再試一次。`);
+      }
       throw new Error('連不到 Apps Script（網址是否正確？部署的存取權要選「所有人」）：' + e.message);
+    } finally {
+      if (timer) clearTimeout(timer);
+      clearTimeout(slowTimer);
+      if (slow) { try { onSlow(''); } catch (e) { /* 畫面的事 */ } }
     }
-    const text = await res.text();
     try { return JSON.parse(text); } catch (e) {
       throw new Error('Apps Script 回傳的不是 JSON（可能需要重新部署，或網址不是 /exec）：' + text.slice(0, 120));
     }
   }
 
-  return { rules, scenarios, scenarioState, scenarioTeams, teamAssets, pickLabel, pickCondition, pickInfo, preview, toAssets, describeTrade, gasPost, money, REQUIRED_RULES,
+  return { rules, scenarios, scenarioState, scenarioTeams, teamAssets, pickLabel, pickCondition, pickInfo, preview, toAssets, describeTrade, gasPost, WRITE_ACTIONS, money, REQUIRED_RULES,
     payrollTier, salaryMatch, TIER_LABEL, leaguePayroll, seasonOfDate, firstTradablePickYear, MAX_TEAMS_DEFAULT, newSel, defaultTo, toggle, setDest, setTeam, addTeam, removeTeam };
 });
