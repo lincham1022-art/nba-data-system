@@ -97,6 +97,68 @@ test('範例查詢都能執行', () => {
   }
 });
 
+test('數字欄條件值空白：不符合（不能被當成 0）', () => {
+  const r = Q.run({ from: 'player_game_stats', where: [{ col: 'pts', op: '>=', val: '' }] }, get);
+  assert.strictEqual(r.total, 0);
+  const r2 = Q.run({ from: 'player_game_stats', where: [{ col: 'pts', op: '>=', val: '  ' }] }, get);
+  assert.strictEqual(r2.total, 0);
+});
+
+test('toSQL：數字欄的值不是數字時標成 ?，不假裝成字串比較', () => {
+  const s = (val) => Q.toSQL({ from: 'player_game_stats', where: [{ col: 'pts', op: '>=', val }] });
+  assert.ok(s('30').includes('t.pts >= 30'));
+  assert.ok(s('').includes('t.pts >= ? /* 值空白，不會執行 */'));
+  assert.ok(s('   ').includes('值空白'));
+  assert.ok(s('abc').includes(`t.pts >= ? /* 「abc」不是數字，不會執行 */`));
+  assert.ok(s('1e400').includes('不是數字'));
+  assert.ok(!s('x*/ DROP').includes('x*/'), '註解不能被提前關掉');
+});
+
+test('parseLimit：空白／0 = 全部；負數、小數、文字不行', () => {
+  assert.deepStrictEqual(Q.parseLimit(''), { ok: true, value: 0 });
+  assert.deepStrictEqual(Q.parseLimit('0'), { ok: true, value: 0 });
+  assert.deepStrictEqual(Q.parseLimit(' 25 '), { ok: true, value: 25 });
+  assert.deepStrictEqual(Q.parseLimit(100), { ok: true, value: 100 });
+  for (const v of ['-5', '2.5', 'abc', 'Infinity', '1e400']) assert.strictEqual(Q.parseLimit(v).ok, false, v);
+});
+
+test('problems：數字欄（含聚合）填空白或非數字會被抓出來；是空白、文字欄不算', () => {
+  const p = Q.problems({ from: 'player_game_stats', joins: ['player_id'],
+    where: [{ col: 'pts', op: '>=', val: '' }, { col: 'pts', op: '>', val: 'abc' }, { col: 'pts', op: 'empty', val: '' },
+      { col: 'pts', op: '>', val: '5' }, { col: 'player_id.last_name', op: '=', val: '' }, { col: 'minutes', op: '<', val: '1e400' }],
+    group: ['team_id'], aggs: [{ fn: 'avg', col: 'pts' }], having: [{ col: 'avg(pts)', op: '>=', val: 'x' }] });
+  assert.deepStrictEqual(p.map((x) => `${x.kind}${x.i}`), ['where0', 'where1', 'where5', 'having0']);
+  assert.ok(p[0].message.includes('不能空白') && p[1].message.includes('不是數字'));
+  assert.deepStrictEqual(Q.problems(Q.EXAMPLES[0].spec), []);
+});
+
+test('normalize：壞掉／舊版的網址查詢', () => {
+  for (const raw of [null, [], 'x', 5, {}, { from: 'nope' }, { from: '__proto__' }, { from: 'constructor' }, { from: ['players'] }]) {
+    assert.strictEqual(Q.normalize(raw), null, JSON.stringify(raw));
+  }
+  // 只有 from（舊版、手改）-> 補齊所有欄位，可以執行
+  const a = Q.normalize({ from: 'players' });
+  assert.deepStrictEqual(a.dropped, []);
+  assert.deepStrictEqual(Object.keys(a.spec).sort(), ['aggs', 'from', 'group', 'having', 'joins', 'limit', 'logic', 'order', 'select', 'where']);
+  assert.ok(Array.isArray(Q.run(a.spec, get).rows));
+  // 不存在的欄位、運算子、JOIN、聚合 -> 拿掉並回報
+  const b = Q.normalize({ from: 'player_game_stats', joins: ['player_id', 'nope', 7], select: ['pts', 'zzz', 'player_id.last_name'],
+    where: [{ col: 'pts', op: '>=', val: 40 }, { col: 'zzz', op: '=', val: 1 }, { col: 'pts', op: 'evil', val: 1 }, 'x'],
+    order: [{ col: 'pts', dir: 'sideways' }], limit: '2.5', logic: 'xor' });
+  assert.deepStrictEqual(b.spec.joins, ['player_id']);
+  assert.deepStrictEqual(b.spec.select, ['pts', 'player_id.last_name']);
+  assert.deepStrictEqual(b.spec.where, [{ col: 'pts', op: '>=', val: '40' }]);
+  assert.deepStrictEqual(b.spec.order, [{ col: 'pts', dir: 'asc' }]);
+  assert.strictEqual(b.spec.limit, 100);
+  assert.strictEqual(b.spec.logic, 'and');
+  assert.strictEqual(b.dropped.length, 7, b.dropped.join(' | '));
+  // 欄位不是陣列也不會炸
+  const c = Q.normalize({ from: 'players', select: 'pts', where: { col: 'x' } });
+  assert.deepStrictEqual([c.spec.select, c.spec.where], [[], []]);
+  // 範例原封不動
+  for (const e of Q.EXAMPLES) assert.deepStrictEqual(Q.normalize(e.spec).dropped, [], e.name);
+});
+
 let ok = 0, bad = 0;
 for (const [name, fn] of tests) {
   try { fn(); ok++; console.log('  ok  ', name); } catch (e) { bad++; console.log('  FAIL', name, '\n      ', e.message); }

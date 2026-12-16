@@ -59,10 +59,20 @@ function setupSearch(store) {
   const pick = (id) => { q.value = ''; hits = []; draw(); ui.go({ id }, false, true); };
 }
 
+/** 最少出賽：空白 = 預設 10；負數當 0；小數取整數；不是數字 -> 預設 10 */
+const MIN_GP_DEFAULT = 10;
+function parseMin(raw) {
+  const s = String(raw === null || raw === undefined ? '' : raw).trim();
+  if (s === '') return MIN_GP_DEFAULT;
+  const n = Number(s);
+  if (!Number.isFinite(n)) return MIN_GP_DEFAULT;
+  return Math.max(0, Math.floor(n));
+}
+
 /* ---------- 球員總覽（沒有 id） ---------- */
 function renderOverview(store, el) {
-  const type = ui.param('type') || 'Regular';
-  const minGp = ui.param('min') === '' ? 10 : Number(ui.param('min'));
+  const type = ui.param('type') === 'Playoffs' ? 'Playoffs' : 'Regular'; // 網址亂填（type=xyz）-> 例行賽，不會顯示 undefined
+  const minGp = parseMin(ui.param('min'));
   const team = ui.param('team'), pos = ui.param('pos');
   el.innerHTML = `<section>
       <div class="toolbar">
@@ -92,7 +102,13 @@ function renderOverview(store, el) {
   document.getElementById('f-type').onchange = (e) => ui.go({ type: e.target.value === 'Regular' ? '' : e.target.value }, true);
   document.getElementById('f-team').onchange = (e) => ui.go({ team: e.target.value }, true);
   document.getElementById('f-pos').onchange = (e) => ui.go({ pos: e.target.value }, true);
-  document.getElementById('f-min').onchange = (e) => ui.go({ min: e.target.value === '10' ? '' : e.target.value }, true);
+  document.getElementById('f-min').onchange = (e) => {
+    // 打了字母（type=number 的 value 會變空字串）-> 維持原本的值；其他依 parseMin 收斂後寫回網址
+    if (e.target.validity && e.target.validity.badInput) { e.target.value = minGp; return; }
+    const n = parseMin(e.target.value);
+    e.target.value = n;
+    ui.go({ min: n === MIN_GP_DEFAULT ? '' : n }, true);
+  };
 }
 
 /* ---------- 單一球員 ---------- */

@@ -79,6 +79,7 @@ function render(store) {
             <div style="min-width:0">${c.prof ? `<b>${link.player(c.st, c.pid)}</b>` : `<b class="muted">${c.pid && c.st ? '這季沒有出賽' : c.pid ? '讀取中…' : '尚未選擇'}</b>`}
               <div class="muted">${c.prof ? `${esc(c.season)}・${esc(teamOf(c))}・${c.prof.gp} 場` : esc(c.season)}</div></div></div>
           <label>球員<input list="dl-players" data-i="${c.i}" class="f-name" placeholder="輸入名字" value="${c.pid ? esc(store.player(c.pid).name) : ''}"></label>
+          <div class="f-msg" data-i="${c.i}" role="status" aria-live="polite" style="color:var(--bad);font-size:13px"></div>
           <div class="qrow"><label class="grow">賽季<select data-i="${c.i}" class="f-season">${seasons.map((x) => `<option ${x === c.season ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
             ${slots.length > 2 ? `<button type="button" class="f-del ghost sm" data-i="${c.i}" title="移除這位" style="align-self:end">移除</button>` : ''}</div>
           <div class="note">${c.pid ? `<a href="#" class="f-prev" data-i="${c.i}">同一人換成前一季 →</a>` : ''}</div>
@@ -112,12 +113,34 @@ function render(store) {
 
   // 事件
   const dl = document.getElementById('dl-players');
+  // 名字比對：不分大小寫、不分重音（Jokić = jokic）
+  const norm = (v) => String(v || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();
+  const choose = (i, pid) => { const s = slots.slice(); s[i] = { ...s[i], pid }; save(s); };
   el.querySelectorAll('.f-name').forEach((inp) => {
+    const i = +inp.dataset.i;
+    const msg = el.querySelector(`.f-msg[data-i="${i}"]`);
+    const flag = (text) => {
+      msg.textContent = text;
+      if (text) { inp.setAttribute('aria-invalid', 'true'); inp.style.borderColor = 'var(--bad)'; } else { inp.removeAttribute('aria-invalid'); inp.style.borderColor = ''; }
+    };
     inp.addEventListener('input', () => {
       const hits = store.searchPlayers(inp.value, 12);
       dl.innerHTML = hits.map((p) => `<option value="${esc(p.name)}">`).join('');
-      const exact = hits.find((p) => p.name.toLowerCase() === inp.value.trim().toLowerCase());
-      if (exact) { const s = slots.slice(); s[+inp.dataset.i] = { ...s[+inp.dataset.i], pid: exact.player_id }; save(s); }
+      flag('');
+      const exact = hits.find((p) => norm(p.name) === norm(inp.value));
+      if (exact && exact.player_id !== slots[i].pid) choose(i, exact.player_id);
+    });
+    // 離開輸入框／按 Enter：對不上任何人就說清楚，不要讓輸入框跟格子裡的球員不一樣卻沒提示
+    inp.addEventListener('change', () => {
+      const v = inp.value.trim();
+      const cur = slots[i].pid;
+      const curName = cur ? store.player(cur).name : '';
+      if (!v) { inp.value = curName; flag(''); return; } // 清空 = 不換人
+      const hits = store.searchPlayers(v, 12);
+      const pick = hits.find((p) => norm(p.name) === norm(v)) || (hits.length === 1 ? hits[0] : null);
+      if (pick) { if (pick.player_id !== cur) choose(i, pick.player_id); else { inp.value = pick.name; flag(''); } return; }
+      const keep = curName ? `，這格仍是 ${curName}` : '';
+      flag(hits.length ? `「${v}」符合 ${hits.length}${hits.length >= 12 ? '+' : ''} 位，請從清單選一位${keep}` : `找不到「${v}」${keep}`);
     });
   });
   el.querySelectorAll('.f-season').forEach((sel) => sel.addEventListener('change', () => {

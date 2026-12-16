@@ -57,7 +57,10 @@
     if (op === 'notempty') return !blank(v);
     if (blank(v)) return false;
     let x = raw;
-    if (NUMERIC.includes(type)) { x = Number(raw); v = Number(v); if (Number.isNaN(x)) return false; }
+    if (NUMERIC.includes(type)) { // 空白不能當 0（Number('') === 0 會讓「得分 ≥ 空白」變成全部符合）
+      if (blank(raw) || String(raw).trim() === '') return false;
+      x = Number(raw); v = Number(v); if (Number.isNaN(x)) return false;
+    }
     else if (type === 'bool') { x = /^(1|true|是|y|yes|t)$/i.test(String(raw).trim()); v = v === true || v === 'TRUE'; }
     else { x = String(raw); v = String(v); }
     switch (op) {
@@ -175,8 +178,15 @@
     if (!t) return '';
     const joins = (spec.joins || []).filter((c) => t.fk.some((f) => f[0] === c));
     const ref = (k) => (k.includes('.') ? `${alias(k.split('.')[0])}.${k.split('.')[1]}` : `t.${k}`);
-    const lit = (v, type) => (NUMERIC.includes(type) && v !== '' && !Number.isNaN(Number(v)) ? String(Number(v))
-      : type === 'bool' ? (/^(1|true|是|y|yes|t)$/i.test(String(v).trim()) ? 'TRUE' : 'FALSE') : `'${String(v).replace(/'/g, "''")}'`);
+    const lit = (v, type) => {
+      if (NUMERIC.includes(type)) { // 數字欄的值不是數字（或空白）：網頁不會執行，SQL 也不要假裝成字串比較
+        const s = String(v === null || v === undefined ? '' : v).trim();
+        const n = Number(s);
+        if (s !== '' && Number.isFinite(n)) return String(n);
+        return `? /* ${s ? `「${s.replace(/\*\//g, '* /')}」不是數字` : '值空白'}，不會執行 */`;
+      }
+      return type === 'bool' ? (/^(1|true|是|y|yes|t)$/i.test(String(v).trim()) ? 'TRUE' : 'FALSE') : `'${String(v).replace(/'/g, "''")}'`;
+    };
     const cols = columnsOf(spec.from, joins);
     const typeOf = (k) => (/^\w+\(/.test(k) ? 'num' : (cols.find((c) => c.key === k) || {}).type); // 聚合欄一律當數字
     const cond = (w, name) => {
@@ -262,6 +272,76 @@
       where: [{ col: 'home_ot', op: '>', val: '0' }], order: [{ col: 'game_date', dir: 'desc' }], limit: 100 } },
   ];
 
-  NBA.query = { OPS, FNS, columnsOf, run, toSQL, toCSV, aggKey, EXAMPLES, alias };
+  /* ---------- 輸入檢查 ---------- */
+  const OP_KEYS = OPS.map(([k]) => k);
+  const FN_KEYS = FNS.map(([k]) => k);
+  const NO_VALUE_OPS = ['empty', 'notempty'];
+
+  /** LIMIT 欄位：空白或 0 = 全部；其他要是 0 以上的整數 -> { ok, value, message } */
+  function parseLimit(raw) {
+    const s = String(raw === null || raw === undefined ? '' : raw).trim();
+    if (s === '') return { ok: true, value: 0 };
+    const n = Number(s);
+    if (!Number.isInteger(n) || n < 0) return { ok: false, value: null, message: `LIMIT 要是 0 以上的整數（0 或空白 = 全部），「${s}」不行` };
+    return { ok: true, value: n };
+  }
+
+  /**
+   * 條件的值合不合欄位型別（執行前檢查，不合就不執行）
+   * 數字欄（含聚合欄）：要填數字、不能空白；文字欄空白 = 比對空字串，照舊允許
+   * @returns {{ kind: 'where'|'having', i: number, message: string }[]}
+   */
+  function problems(spec) {
+    const cols = columnsOf(spec.from, spec.joins || []);
+    const label = (k) => (cols.find((c) => c.key === k) || {}).label || k;
+    const typeOf = (k) => (/^\w+\(/.test(k) ? 'num' : (cols.find((c) => c.key === k) || {}).type);
+    const out = [];
+    [['where', 'WHERE'], ['having', 'HAVING']].forEach(([kind, name]) => (spec[kind] || []).forEach((w, i) => {
+      if (NO_VALUE_OPS.includes(w.op) || !NUMERIC.includes(typeOf(w.col))) return;
+      const s = String(w.val === null || w.val === undefined ? '' : w.val).trim();
+      if (s === '') out.push({ kind, i, message: `${name} 第 ${i + 1} 個條件：「${label(w.col)}」是數字欄，值不能空白` });
+      else if (Number.isNaN(Number(s)) || !Number.isFinite(Number(s))) out.push({ kind, i, message: `${name} 第 ${i + 1} 個條件：「${label(w.col)}」是數字欄，「${s}」不是數字` });
+    }));
+    return out;
+  }
+
+  /**
+   * 網址 ?q= 解回來的查詢：可能是舊版格式、手改過、被截斷 -> 補齊欄位、拿掉不存在的東西
+   * @returns {{ spec: object, dropped: string[] } | null}  from 不存在或根本不是物件 -> null（呼叫端改用範例）
+   */
+  function normalize(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const t = T[raw.from];
+    if (typeof raw.from !== 'string' || !t || !Object.prototype.hasOwnProperty.call(T, raw.from)) return null;
+    const dropped = [];
+    const arr = (v, name) => { if (v === undefined) return []; if (Array.isArray(v)) return v; dropped.push(name); return []; };
+    const keep = (list, ok, name) => list.filter((x) => { const y = ok(x); if (!y) dropped.push(`${name}：${typeof x === 'object' ? JSON.stringify(x) : x}`); return y; });
+    const str = (v) => (v === null || v === undefined ? '' : String(v));
+    const fkCols = t.fk.map((f) => f[0]);
+    const joins = [...new Set(keep(arr(raw.joins, 'JOIN'), (j) => typeof j === 'string' && fkCols.includes(j), 'JOIN'))];
+    const keys = columnsOf(raw.from, joins).map((c) => c.key);
+    const isCol = (k) => typeof k === 'string' && keys.includes(k);
+    const obj = (x) => x && typeof x === 'object' && !Array.isArray(x);
+    const select = keep(arr(raw.select, 'SELECT'), isCol, 'SELECT');
+    const where = keep(arr(raw.where, 'WHERE'), (w) => obj(w) && isCol(w.col) && OP_KEYS.includes(w.op), 'WHERE')
+      .map((w) => ({ col: w.col, op: w.op, val: str(w.val) }));
+    const group = keep(arr(raw.group, 'GROUP BY'), isCol, 'GROUP BY');
+    const aggs = keep(arr(raw.aggs, '聚合'), (a) => obj(a) && FN_KEYS.includes(a.fn) && (a.fn === 'count' && (a.col === undefined || a.col === '') ? true : isCol(a.col)), '聚合')
+      .map((a) => (a.fn === 'count' && !a.col ? { fn: 'count' } : { fn: a.fn, col: a.col }));
+    const outKeys = group.concat(aggs.map(aggKey));
+    const having = keep(arr(raw.having, 'HAVING'), (h) => obj(h) && outKeys.includes(h.col) && OP_KEYS.includes(h.op), 'HAVING')
+      .map((h) => ({ col: h.col, op: h.op, val: str(h.val) }));
+    const grouped = group.length || aggs.length;
+    const order = keep(arr(raw.order, 'ORDER BY'), (o) => obj(o) && (grouped ? outKeys.includes(o.col) : isCol(o.col)), 'ORDER BY')
+      .map((o) => ({ col: o.col, dir: o.dir === 'desc' ? 'desc' : 'asc' }));
+    let limit = 100;
+    if (raw.limit !== undefined) {
+      const l = parseLimit(raw.limit);
+      if (l.ok) limit = l.value; else dropped.push(`LIMIT：${raw.limit}`);
+    }
+    return { spec: { from: raw.from, joins, select, where, logic: raw.logic === 'or' ? 'or' : 'and', group, aggs, having, order, limit }, dropped };
+  }
+
+  NBA.query = { OPS, FNS, columnsOf, run, toSQL, toCSV, aggKey, EXAMPLES, alias, parseLimit, problems, normalize };
   if (typeof module !== 'undefined' && module.exports) module.exports = NBA.query;
 })(typeof window !== 'undefined' ? window : globalThis);

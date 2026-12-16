@@ -306,11 +306,23 @@
     document.body.appendChild(f);
   }
 
+  // 開場：動畫檔在進站後超過 INTRO_LATE_MS 才到、或頁面已經畫好超過 INTRO_AFTER_RENDER_MS -> 這次不播
+  const INTRO_LATE_MS = 1000, INTRO_AFTER_RENDER_MS = 300;
+
   async function boot(o) {
     mountHeader(o.active);
     mountFooter();
     // 進站開場：每個分頁只播一次，資料同時在背景讀（不會等動畫）
-    motionReady.then((m) => { if (m) m.intro(pageLabel()); });
+    // 動畫檔來得太晚（網路慢）就不播：頁面已經畫好、使用者已經在看了，突然蓋上全螢幕動畫反而干擾
+    const bootAt = performance.now();
+    let renderedAt = 0;
+    motionReady.then((m) => {
+      if (!m) return;
+      const now = performance.now();
+      const late = now - bootAt > INTRO_LATE_MS || (renderedAt && now - renderedAt > INTRO_AFTER_RENDER_MS);
+      if (late) { console.info(`[intro] 動畫檔 ${Math.round(now - bootAt)} ms 才載入，頁面已顯示，這次不播開場`); return; }
+      m.intro(pageLabel());
+    });
     const c = config();
     if (!c.gasUrl && !(c.sheetId && c.apiKey)) {
       toggleSettings(true);
@@ -381,6 +393,7 @@
     rerender = () => {
       try { o.render(store); } catch (e) { console.error(e); setStatus('畫面產生失敗：' + e.message, true); }
     };
+    renderedAt = performance.now();
     rerender();
     if (store.metaStale) {
       store.revalidate().then((changed) => {
