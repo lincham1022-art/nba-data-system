@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>資料庫 - NBA 資料整理系統</title>
+<link rel="preload" href="fonts/barlow-condensed-latin-800-normal.woff2" as="font" type="font/woff2" crossorigin>
+<meta name="theme-color" content="#101c32">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<main>
+  <div id="status" class="status">讀取中…</div>
+  <div id="content" style="display:grid;gap:16px"></div>
+</main>
+<script src="js/datastore.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/schema.js"></script>
+<script>
+const { ui } = NBA;
+const { esc, fmt } = ui;
+const { TABLES, GROUPS, SOURCE, integrity } = NBA.schema;
+
+const TABS = [['overview', '總覽'], ['er', 'ER 圖'], ['cols', '欄位'], ['check', '完整性檢查']];
+const TYPE = { int: '整數', num: '數值', text: '文字', date: '日期', datetime: '時間', bool: '是非' };
+let checkResult = null; // 檢查結果（按按鈕才跑，留著不用重跑）
+
+/** 各表的筆數與最後更新（metadata） */
+function metaOf(store, name) {
+  const rows = (store.meta || []).filter((m) => m.table_name === name);
+  const total = rows.reduce((s, m) => s + (Number(m.row_count) || 0), 0);
+  const mine = rows.filter((m) => m.season_id === store.season).reduce((s, m) => s + (Number(m.row_count) || 0), 0);
+  const last = rows.map((m) => String(m.last_updated || '')).sort().pop() || '';
+  return { total, mine, last, seasons: rows.filter((m) => m.season_id !== '*').length };
+}
+
+/** 讀每張分頁的第 1 列：不存在的分頁會讓整批 400，拿掉再試 */
+async function readHeaders(store, names) {
+  const out = {}; let left = names.slice();
+  for (let guard = 0; left.length && guard < 40; guard++) {
+    try {
+      const vr = await store.client.batchGet(left.map((n) => `'${n.replace(/'/g, "''")}'!1:1`));
+      left.forEach((n, i) => { out[n] = (vr[i] && vr[i][0]) || []; });
+      left = [];
+    } catch (e) {
+      const m = String(e.body || e.message || e).match(/Unable to parse range: '?([^'!]+)'?/);
+      const bad = m && left.find((n) => n === m[1]);
+      if (!bad) throw e;
+      out[bad] = null; left = left.filter((n) => n !== bad);
+    }
+  }
+  return out;
+}
+
+function erSource(names, keysOnly) {
+  const lines = ['erDiagram'];
+  const show = new Set(names);
+  for (const n of names) {
+    const t = TABLES[n];
+    const fkCols = new Set(t.fk.map((f) => f[0]));
+    lines.push(`  ${n} {`);
+    for (const [c, ty] of t.cols) {
+      if (keysOnly && !t.pk.includes(c) && !fkCols.has(c)) continue;
+      const key = [t.pk.includes(c) ? 'PK' : '', fkCols.has(c) ? 'FK' : ''].filter(Boolean).join(',');
+      lines.push(`    ${ty} ${c}${key ? ' ' + key : ''}`);
+    }
+    lines.push('  }');
+  }
+  for (const n of names) for (const [col, ref] of TABLES[n].fk) if (show.has(ref)) lines.push(`  ${ref} ||--o{ ${n} : "${col}"`);
+  return lines.join('\n');
+}
+
+async function render(store) {
+  const el = document.getElementById('content');
+  const tab = TABS.some(([k]) => k === ui.param('tab')) ? ui.param('tab') : 'overview';
+  const names = Object.keys(TABLES);
+  el.innerHTML = `
+    <section>
+      <div class="toolbar"><h1 class="grow">資料庫</h1><span class="muted">${names.length} 張表・${names.reduce((s, n) => s + TABLES[n].cols.length, 0)} 個欄位</span>
+        <a class="btnlink" href="query.html">查詢資料</a><a class="btnlink" href="api_test.html">API 測試頁</a></div>
+      <div class="note">後端是 Google 試算表：一個分頁 = 一張表、第 1 列 = 欄位名稱。PK／FK／CHECK 在試算表用資料驗證與「檢核」分頁實作，
+        這裡另外在瀏覽器裡把同一套約束跑一遍（含試算表公式跑不動的 player_game_stats）。</div>
+      <div class="tabs" style="margin-top:12px">${TABS.map(([k, l]) => `<button data-tab="${k}" class="${k === tab ? 'on' : ''}">${l}</button>`).join('')}</div>
+    </section>
+    <div id="panel" style="display:grid;gap:16px"></div>`;
+  el.querySelectorAll('[data-tab]').forEach((b) => { b.onclick = () => ui.go({ tab: b.dataset.tab === 'overview' ? '' : b.dataset.tab, t: '' }); });
+  const panel = document.getElementById('panel');
+
+  if (tab === 'overview') {
+    panel.innerHTML = GROUPS.map(([g, label, desc]) => {
+      const list = names.filter((n) => TABLES[n].group === g);
+      return `<section><h2>${esc(label)} <span class="muted">${esc(desc)}</span></h2><div class="tablewrap"><table>
+        <thead><tr><th>表</th><th>說明</th><th>主鍵</th><th class="num">欄位</th><th class="num">本季筆數</th><th class="num">全部筆數</th><th>資料來源</th><th>最後更新</th></tr></thead>
+        <tbody>${list.map((n) => {
+          const t = TABLES[n], m = metaOf(store, n);
+          return `<tr><td><a href="?tab=cols&t=${n}"><code>${n}</code></a></td><td>${esc(t.desc)}</td><td><code>${esc(t.pk.join(', '))}</code></td>
+            <td class="num">${t.cols.length}</td><td class="num">${t.season && m.mine ? m.mine.toLocaleString() : '-'}</td>
+            <td class="num">${m.total ? m.total.toLocaleString() : '<span class="muted">-</span>'}</td>
+            <td>${esc(SOURCE[t.source])}${t.season ? ' <span class="badge">依球季分段</span>' : ''}</td><td class="muted">${esc(m.last.slice(0, 16))}</td></tr>`;
+        }).join('')}</tbody></table></div></section>`;
+    }).join('') + `<div class="note">筆數與最後更新來自 metadata 分頁（匯入時寫入；網頁快取以它判斷要不要重抓）。「-」= 這張表沒有記在 metadata（手動維護或網頁寫入的表）。
+      另有兩個用公式做的 VIEW：v_team_standings（戰績）、v_team_payroll（薪資空間）；資料量大或要動態篩選的 VIEW 由網頁 JavaScript 計算（戰績、薪資空間、MVP……）。</div>`;
+  } else if (tab === 'er') {
+    const g = ui.param('g') || 'game';
+    const keysOnly = ui.param('full') !== '1';
+    const mine = names.filter((n) => TABLES[n].group === g);
+    // 顯示這組的表 + 它們參照到的表（讓關聯線接得上）
+    const withParents = [...new Set(mine.concat(mine.flatMap((n) => TABLES[n].fk.map((f) => f[1]))))].filter((n) => TABLES[n]);
+    const src = erSource(g === 'all' ? names : withParents, keysOnly);
+    panel.innerHTML = `<section>
+        <div class="toolbar" style="margin-bottom:10px"><label>範圍<select id="f-g">${GROUPS.map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}<option value="all">全部（很大）</option></select></label>
+          <label class="inline"><input type="checkbox" id="f-full" ${keysOnly ? '' : 'checked'}> 顯示全部欄位</label>
+          <span class="muted">${g === 'all' ? names.length : withParents.length} 張表（含被參照的表）${keysOnly ? '・只列主鍵與外鍵欄位' : ''}</span></div>
+        <div id="er" class="er">畫圖中…</div>
+        <details style="margin-top:10px"><summary class="muted">Mermaid 原始碼（可以貼到 mermaid.live 匯出圖片放報告）</summary><pre class="code">${esc(src)}</pre></details>
+      </section>
+      <div class="note">由 js/schema.js 的定義自動產生：||--o{ 表示一對多（左邊一筆對右邊多筆），線上的字是外鍵欄位。</div>`;
+    document.getElementById('f-g').value = g;
+    document.getElementById('f-g').onchange = (e) => ui.go({ g: e.target.value }, true);
+    document.getElementById('f-full').onchange = (e) => ui.go({ full: e.target.checked ? '1' : '' }, true);
+    drawMermaid(document.getElementById('er'), src);
+  } else if (tab === 'cols') {
+    const t = TABLES[ui.param('t')] || TABLES.teams;
+    const fkOf = new Map(t.fk.map(([c, r, rc]) => [c, `${r}.${rc}`]));
+    const refBy = names.flatMap((n) => TABLES[n].fk.filter((f) => f[1] === t.name).map((f) => `${n}.${f[0]}`));
+    panel.innerHTML = `<section>
+        <div class="toolbar" style="margin-bottom:10px"><label>表<select id="f-t">${GROUPS.map(([g, l]) => `<optgroup label="${l}">${names.filter((n) => TABLES[n].group === g).map((n) => `<option value="${n}">${n}</option>`).join('')}</optgroup>`).join('')}</select></label>
+          <span class="muted grow">${esc(t.desc)}</span><span class="muted">${esc(SOURCE[t.source])}</span></div>
+        <div class="tablewrap"><table><thead><tr><th>#</th><th>欄位</th><th>型別</th><th>說明</th><th>鍵</th></tr></thead><tbody>${t.cols.map(([c, ty, d], i) =>
+          `<tr><td class="muted">${i + 1}</td><td><code>${c}</code></td><td>${TYPE[ty] || ty}</td><td>${esc(d)}</td><td>${[
+            t.pk.includes(c) ? `<span class="badge ok">PK${t.pk.length > 1 ? '（複合）' : ''}</span>` : '',
+            fkOf.has(c) ? `<span class="badge po">FK → <a href="?tab=cols&t=${fkOf.get(c).split('.')[0]}">${fkOf.get(c)}</a></span>` : '',
+            t.unique.some((u) => u.includes(c)) ? '<span class="badge">UNIQUE</span>' : ''].join(' ')}</td></tr>`).join('')}</tbody></table></div>
+      </section>
+      <section><h2>約束</h2><ul class="plain">
+        <li>主鍵：<code>(${t.pk.join(', ')})</code> 不重複、不空白</li>
+        ${t.unique.map((u) => `<li>唯一：<code>(${u.join(', ')})</code> 不重複</li>`).join('')}
+        ${t.fk.map(([c, r, rc]) => `<li>外鍵：<code>${c}</code> 必須存在於 <code>${r}.${rc}</code></li>`).join('')}
+        ${t.checks.map(([l]) => `<li>CHECK：${esc(l)}</li>`).join('')}
+        ${refBy.length ? `<li>被參照：${refBy.map((x) => `<code>${x}</code>`).join('、')}</li>` : ''}
+        ${t.season ? '<li>依球季分段存放（metadata 記每季的列範圍，網頁只讀所選球季）</li>' : ''}
+      </ul></section>`;
+    document.getElementById('f-t').value = t.name;
+    document.getElementById('f-t').onchange = (e) => ui.go({ t: e.target.value });
+  } else {
+    panel.innerHTML = `<section>
+        <div class="toolbar"><button id="run">${checkResult ? '重新檢查' : '執行檢查'}</button>
+          <span class="muted">讀所有表（${esc(store.season)} 的分段 + 整表）再跑一次；大約 10~30 秒，之後走快取會快很多</span></div>
+        <div id="res" style="margin-top:12px"></div></section>`;
+    document.getElementById('run').onclick = async () => {
+      const btn = document.getElementById('run'), res = document.getElementById('res');
+      btn.disabled = true;
+      let loading = null;
+      try {
+        const t0 = performance.now();
+        // 讀全部的表要 10~30 秒：放空心入網載入動畫（沒有動畫檔就退回文字）
+        res.innerHTML = NBA.motion ? '' : '<div class="muted">讀第 1 列（欄位名稱）…</div>';
+        loading = NBA.motion ? NBA.motion.loader(res, { title: '完整性檢查', text: '讀第 1 列（欄位名稱）…', rows: 4 }) : null;
+        const headers = await readHeaders(store, names);
+        if (loading) loading.text('讀資料…（所有表，大約 10~30 秒）'); else res.innerHTML = '<div class="muted">讀資料…</div>';
+        const loaded = names.filter((n) => headers[n]);
+        await store.load([], { optional: loaded.filter((n) => n !== 'metadata') });
+        if (loading) { loading.stop(); loading = null; }
+        const t1 = performance.now();
+        const get = (n) => (n === 'metadata' ? store.meta : headers[n] ? store.rows(n) : null);
+        const scope = (n) => (n === 'metadata' ? '*' : store._plan(n).scope);
+        const items = integrity(get, scope);
+        checkResult = { headers, items, readMs: t1 - t0, checkMs: performance.now() - t1,
+          rows: loaded.reduce((s, n) => s + (get(n) || []).length, 0) };
+      } catch (e) { if (loading) loading.stop(); res.innerHTML = `<div class="notice bad">${esc(e.message)}</div>`; btn.disabled = false; return; }
+      render(store);
+    };
+    if (checkResult) drawCheck(document.getElementById('res'), store, checkResult);
+  }
+}
+
+function drawCheck(box, store, r) {
+  // 結構：試算表實際的第 1 列 vs schema
+  const struct = Object.keys(TABLES).map((n) => {
+    const h = r.headers[n], want = TABLES[n].colNames;
+    if (!h) return { n, state: 'missing' };
+    const missing = want.filter((c) => !h.includes(c)), extra = h.filter((c) => c && !want.includes(c));
+    const order = !missing.length && want.some((c, i) => h[i] !== c);
+    return { n, state: missing.length ? 'bad' : extra.length || order ? 'warn' : 'ok', missing, extra, order };
+  });
+  const bad = r.items.filter((x) => x.bad), skipped = r.items.filter((x) => x.skipped);
+  box.innerHTML = `
+    <div class="tiles">
+      <div class="tile ${struct.some((s) => s.state === 'bad') ? 'bad' : ''}"><div class="k">結構相符的表</div><div class="v">${struct.filter((s) => s.state === 'ok').length} / ${struct.length}</div></div>
+      <div class="tile ${bad.length ? 'bad' : ''}"><div class="k">約束檢查通過</div><div class="v">${r.items.length - bad.length - skipped.length} / ${r.items.length}</div></div>
+      <div class="tile"><div class="k">檢查的資料列</div><div class="v">${r.rows.toLocaleString()}</div></div>
+      <div class="tile"><div class="k">讀取／檢查時間</div><div class="v">${(r.readMs / 1000).toFixed(1)} s／${Math.round(r.checkMs)} ms</div></div>
+    </div>
+    <h2 style="margin-top:16px">結構（試算表第 1 列 vs 定義）</h2>
+    <div class="tablewrap"><table><thead><tr><th>表</th><th>結果</th><th>說明</th></tr></thead><tbody>${struct.map((s) => `<tr><td><code>${s.n}</code></td>
+      <td>${{ ok: '<span class="badge ok">相符</span>', warn: '<span class="badge po">大致相符</span>', bad: '<span class="badge bad">缺欄位</span>', missing: '<span class="badge">沒有這個分頁</span>' }[s.state]}</td>
+      <td class="muted">${s.state === 'missing' ? (TABLES[s.n].source === 'gas' ? '第一次寫入時 Apps Script 會自動建立（或在編輯器執行 setup()）' : '還沒建立')
+        : [s.missing && s.missing.length ? `缺 ${s.missing.join(', ')}` : '', s.extra && s.extra.length ? `多 ${s.extra.join(', ')}` : '', s.order ? '欄位順序不同（程式用欄名讀，不影響）' : ''].filter(Boolean).join('；')}</td></tr>`).join('')}</tbody></table></div>
+    <h2 style="margin-top:16px">約束 <span class="muted">${esc(store.season)}；依球季分段的表只檢查本季</span></h2>
+    <div id="tbl"></div>`;
+  ui.table(document.getElementById('tbl'), [
+    { key: 'table', label: '表', render: (x) => `<code>${x.table}</code>` },
+    { key: 'kind', label: '類型', render: (x) => `<span class="badge">${x.kind}</span>` },
+    { key: 'label', label: '檢查' },
+    { key: 'total', label: '列數', num: true, fmt: (v) => v.toLocaleString() },
+    { key: 'bad', label: '違規', num: true, value: (x) => (x.skipped ? -1 : x.bad),
+      render: (x) => (x.skipped ? `<span class="muted" title="${esc(x.skipped)}">略過</span>` : x.bad ? `<b style="color:var(--bad)">${x.bad}</b>${x.samples && x.samples.length ? ` <span class="muted">例：${x.samples.map(esc).join(', ')}</span>` : ''}` : '<span class="badge ok">0</span>') },
+  ], { rows: r.items, sortKey: 'bad', empty: '沒有資料' });
+}
+
+let mermaidReady = null;
+function drawMermaid(box, src) {
+  if (!mermaidReady) {
+    mermaidReady = new Promise((ok, fail) => {
+      const s = document.createElement('script');
+      s.src = 'https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js';
+      s.onload = () => { window.mermaid.initialize({ startOnLoad: false, theme: 'neutral', er: { useMaxWidth: false } }); ok(); };
+      s.onerror = () => fail(new Error('載入 Mermaid 失敗（要連網）'));
+      document.head.appendChild(s);
+    });
+  }
+  mermaidReady.then(() => window.mermaid.render('er-svg-' + Date.now(), src))
+    .then(({ svg }) => { box.innerHTML = svg; })
+    .catch((e) => { box.innerHTML = `<div class="notice bad">${esc(e.message)}；下方原始碼可貼到 mermaid.live 看圖</div>`; });
+}
+
+ui.boot({ active: 'db', tables: ['teams'], render, sandbox: false }); // 資料庫頁看真實的表
+</script>
+</body>
+</html>

@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>薪資空間 - NBA 資料整理系統</title>
+<link rel="preload" href="fonts/barlow-condensed-latin-800-normal.woff2" as="font" type="font/woff2" crossorigin>
+<meta name="theme-color" content="#101c32">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<main>
+  <div id="status" class="status">讀取中…</div>
+  <div id="content" style="display:grid;gap:16px"></div>
+</main>
+<script src="js/datastore.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/trade.js"></script>
+<script>
+const { ui } = NBA;
+const T = NBA.trade;
+const { esc, fmt, link } = ui;
+
+const M = (v) => (v === null || v === undefined ? '-' : `$${(v / 1e6).toFixed(1)}M`);
+const LINES = [['SALARY_CAP', 'cap', '薪資上限'], ['TAX_LINE', 'tax', '奢侈稅線'], ['FIRST_APRON', 'first', '第一層稅線'], ['SECOND_APRON', 'second', '第二層稅線']];
+const tierBadge = (t) => (t ? `<span class="badge tier-${t}">${esc(T.TIER_LABEL[t])}</span>` : '-');
+/** 距離某條線：正 = 還差多少到線（灰），負 = 超過多少（紅） */
+const roomCell = (v) => (v === null ? '-' : v >= 0 ? `<span class="muted">差 ${M(v)}</span>` : `<b style="color:var(--bad)">超 ${M(-v)}</b>`);
+
+/** 薪資長條：填色到薪資總額，直線標出上限與三條稅線 */
+function bar(R, payroll, scale, tier, labels = false) {
+  const pct = (v) => Math.min(100, (v / scale) * 100).toFixed(2);
+  const marks = LINES.filter(([k]) => R[k]).map(([k, , name]) =>
+    `<div class="mk mk-${k}" style="left:${pct(R[k])}%" title="${name} ${M(R[k])}">${labels ? `<span>${name}<br>${M(R[k])}</span>` : ''}</div>`).join('');
+  return `<div class="paybar${labels ? ' big' : ''}"><div class="fill tier-${tier}" style="width:${pct(payroll)}%"></div>${marks}</div>`;
+}
+
+function render(store) {
+  const el = document.getElementById('content');
+  const R = T.rules(store);
+  const dates = store.gameDates();
+  if (!dates.length) { el.innerHTML = '<section class="empty">games 表沒有這一季的比賽</section>'; return; }
+  if (!store.has('contracts')) { el.innerHTML = '<section class="empty">試算表沒有 contracts（合約）資料，算不出薪資</section>'; return; }
+
+  /* 資料：真實陣容（某天）或某個情境（套用模擬交易後） */
+  const scenarios = T.scenarios(store).filter((s) => s.season === store.season);
+  const sidAsk = Number(ui.param('sid')) || (new URLSearchParams(location.search).has('sid') ? 0 : ui.sandboxId()); // 網址沒指定 -> 全站沙盒
+  const sc = scenarios.find((s) => s.scenario_id === sidAsk) || null;
+  store.useScenario(sc ? sc.scenario_id : 0); // 沙盒改過的合約、自創球員也算
+  const state = sc ? T.scenarioState(store, sc.scenario_id) : null;
+  const asked = ui.param('date');
+  const date = state ? state.base_date : asked && asked >= dates[0] && asked <= store.latestDate() ? asked : store.latestDate();
+  const rows = T.leaguePayroll(store, R, state ? { state } : { date });
+  if (state) { // 跟情境的起點（真實陣容）比，看模擬交易讓薪資變多少
+    store.useScenario(0); // 起點 = 真實陣容、真實合約
+    const before = new Map(T.leaguePayroll(store, R, { date }).map((r) => [r.team.id, r.payroll]));
+    store.useScenario(sc.scenario_id);
+    rows.forEach((r) => { r.delta = r.payroll - (before.get(r.team.id) || 0); });
+  }
+  const scale = Math.max((R.SECOND_APRON || 0) * 1.12, ...rows.map((r) => r.payroll * 1.03), 1);
+  const team = ui.param('team');
+
+  el.innerHTML = `
+    <section>
+      <div class="toolbar">
+        <h1 class="grow">薪資空間</h1>
+        <label>資料<select id="f-sid"><option value="0">真實陣容</option>${scenarios.map((s) =>
+          `<option value="${s.scenario_id}">情境 #${s.scenario_id} ${esc(s.name)}（模擬交易後）</option>`).join('')}</select></label>
+        ${state ? '' : `<label>日期<input type="date" id="f-date" value="${date}" min="${dates[0]}" max="${store.latestDate()}"></label>
+          <button class="ghost sm" id="f-latest">最新</button>`}
+      </div>
+      <div class="lines">${LINES.map(([k, , name]) => `<div class="ln ln-${k}"><b>${name}</b>${R[k] ? M(R[k]) : '<span class="muted">未設定</span>'}</div>`).join('')}</div>
+      <div class="note">${state ? `情境 #${sc.scenario_id}「${esc(sc.name)}」：${esc(fmt.date(date))} 的真實陣容套用這個情境裡通過的模擬交易；「變化」是跟起點比。`
+        : `${esc(fmt.date(date))} 當天在隊上的球員（roster_stints）× contracts 的本季薪資。`}
+        被裁球員的死薪資（dead money）沒有資料、不計入，實際薪資可能比這裡高。</div>
+    </section>
+    <div id="body" style="display:grid;gap:16px"></div>`;
+
+  document.getElementById('f-sid').value = sc ? String(sc.scenario_id) : '0';
+  document.getElementById('f-sid').onchange = (e) => ui.go({ sid: e.target.value, date: '' }, true);
+  if (!state) {
+    document.getElementById('f-date').onchange = (e) => e.target.value && ui.go({ date: e.target.value === store.latestDate() ? '' : e.target.value }, true);
+    document.getElementById('f-latest').onclick = () => ui.go({ date: '' }, true);
+  }
+  const body = document.getElementById('body');
+
+  if (team) { // ----- 單一球隊 -----
+    const r = rows.find((x) => String(x.team.id) === team);
+    if (!r) { body.innerHTML = '<section class="empty">找不到這隊</section>'; return; }
+    const rank = rows.slice().sort((a, b) => b.payroll - a.payroll).findIndex((x) => x === r) + 1;
+    let acc = 0;
+    r.players.forEach((p) => { acc += p.salary || 0; p.acc = acc; }); // 依薪資高到低累計
+    body.innerHTML = `<section>
+        <div class="toolbar"><a href="#" id="back">← 全聯盟</a><h2 class="grow" style="margin:0">${esc(r.team.city)} ${esc(r.team.name)}</h2>${tierBadge(r.tier)}</div>
+        <div class="tiles" style="margin-top:12px">
+          <div class="tile"><div class="k">薪資總額（聯盟第 ${rank} 高）</div><div class="v">${M(r.payroll)}</div></div>
+          ${LINES.filter(([k]) => R[k]).map(([k, key, name]) => `<div class="tile ${r.room[key] < 0 ? 'bad' : ''}"><div class="k">${r.room[key] < 0 ? '超過' : '距離'}${name}</div><div class="v">${M(Math.abs(r.room[key]))}</div></div>`).join('')}
+        </div>
+        <div style="margin:46px 4px 34px">${bar(R, r.payroll, scale, r.tier, true)}</div>
+        ${state && r.delta ? `<div class="note">模擬交易讓薪資${r.delta > 0 ? '增加' : '減少'} ${M(Math.abs(r.delta))}</div>` : ''}
+      </section>
+      <section><h2>陣容薪資 <span class="muted">${r.count} 人${r.noSalary ? `・${r.noSalary} 人沒有合約資料（以 0 計）` : ''}</span></h2><div id="tbl"></div></section>`;
+    document.getElementById('back').onclick = (e) => { e.preventDefault(); ui.go({ team: '' }); };
+    ui.table(document.getElementById('tbl'), [
+      { key: 'name', label: '球員', value: (p) => p.player.name, render: (p) => link.player(store, p.player_id) },
+      { key: 'pos', label: '位置', value: (p) => p.player.position || '' },
+      { key: 'salary', label: '薪資', num: true, fmt: (v) => (v === null ? '<span class="muted">無合約資料</span>' : fmt.money(v)) },
+      { key: 'share', label: '佔全隊', num: true, value: (p) => (r.payroll ? (p.salary || 0) / r.payroll : 0), fmt: fmt.pct },
+      { key: 'acc', label: '累計（高到低）', num: true, sort: false, fmt: M },
+    ], { rows: r.players, sortKey: 'salary', empty: '這隊沒有球員資料' });
+    return;
+  }
+
+  // ----- 全聯盟 -----
+  const count = (t) => rows.filter((r) => r.tier === t).length;
+  body.innerHTML = `
+    <section><div class="tiles">
+      <div class="tile"><div class="k">上限以下（有薪資空間）</div><div class="v">${count('under_cap')}</div></div>
+      <div class="tile"><div class="k">超過上限、未達稅線</div><div class="v">${count('over_cap')}</div></div>
+      <div class="tile warn"><div class="k">繳奢侈稅</div><div class="v">${count('tax') + count('first_apron') + count('second_apron')}</div></div>
+      <div class="tile bad"><div class="k">第一層／第二層稅線以上</div><div class="v">${count('first_apron')}／${count('second_apron')}</div></div>
+    </div></section>
+    <section><div id="tbl"></div>
+      <div class="note">「差」= 還差多少到那條線、「超」= 超過多少。級距判斷與模擬交易的薪資配對規則相同：交易後在上限以下可直接吸收、超過第一層稅線只能換回 100%、超過第二層不能合併多名球員薪資。</div></section>`;
+  const cols = [
+    { key: 'team', label: '球隊', value: (r) => r.team.abbr, render: (r) => `<a href="#" data-team="${r.team.id}">${esc(r.team.abbr)}</a> <span class="muted">${esc(r.team.name)}</span>` },
+    { key: 'count', label: '人數', num: true, render: (r) => `${r.count}${r.noSalary ? ` <span class="muted" title="沒有合約資料，以 0 計">（${r.noSalary} 無合約）</span>` : ''}` },
+    { key: 'payroll', label: '薪資總額', num: true, fmt: M },
+  ];
+  if (state) cols.push({ key: 'delta', label: '變化', num: true, render: (r) => (r.delta ? `<span style="color:var(${r.delta > 0 ? '--bad' : '--ok'})">${r.delta > 0 ? '+' : '−'}${M(Math.abs(r.delta))}</span>` : '-') });
+  cols.push(
+    { key: 'bar', label: '', sort: false, render: (r) => bar(R, r.payroll, scale, r.tier) },
+    { key: 'tier', label: '級距', value: (r) => ['', 'under_cap', 'over_cap', 'tax', 'first_apron', 'second_apron'].indexOf(r.tier), render: (r) => tierBadge(r.tier) },
+    ...LINES.filter(([k]) => R[k]).map(([, key, name]) => ({ key: 'room_' + key, label: '距' + name.replace('線', ''), num: true, value: (r) => r.room[key], render: (r) => roomCell(r.room[key]) })),
+  );
+  ui.table(document.getElementById('tbl'), cols, { rows, sortKey: 'payroll', empty: '沒有球隊資料' });
+  body.querySelectorAll('[data-team]').forEach((a) => { a.onclick = (e) => { e.preventDefault(); ui.go({ team: a.dataset.team }); }; });
+}
+
+ui.boot({
+  sandbox: false, // 這頁自己選情境
+  active: 'salary',
+  tables: ['teams', 'players', 'games', 'player_game_stats'],
+  optional: ['roster_stints', 'contracts', 'league_rules', 'seasons', 'draft_picks', 'scenarios', 'scenario_rosters', 'trades', 'trade_assets', 'trade_log',
+    'scenario_players', 'scenario_contracts'],
+  render,
+});
+</script>
+</body>
+</html>

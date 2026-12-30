@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>球隊 - NBA 資料整理系統</title>
+<link rel="preload" href="fonts/barlow-condensed-latin-800-normal.woff2" as="font" type="font/woff2" crossorigin>
+<meta name="theme-color" content="#101c32">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<main>
+  <div id="status" class="status">讀取中…</div>
+  <div id="content" style="display:grid;gap:16px"></div>
+</main>
+<script src="js/datastore.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/trade.js"></script>
+<script>
+const { ui } = NBA;
+const T = NBA.trade;
+const { esc, fmt, link } = ui;
+
+const CONF = { East: '東區', West: '西區' };
+const SEV = { out: 4, doubtful: 3, questionable: 2, probable: 1 };
+const INJ_BADGE = { out: 'bad', doubtful: 'bad', questionable: 'po', probable: 'ok' };
+const LEAD = [['pts', '得分'], ['reb', '籃板'], ['ast', '助攻'], ['stl', '抄截'], ['blk', '阻攻'], ['fg3m', '三分命中']];
+const M = (v) => (v === null || v === undefined ? '-' : `$${(v / 1e6).toFixed(1)}M`);
+const md = (d) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`;
+
+function render(store) {
+  const el = document.getElementById('content');
+  const teams = store.teams();
+  const team = store.team(ui.param('team') || (teams[0] && teams[0].id));
+  if (!team || !team.id) { el.innerHTML = '<section class="empty">找不到這支球隊</section>'; return; }
+  const st = store.standings().find((r) => r.team.id === team.id);
+  const games = store.teamGames(team.id);
+  const played = games.filter((g) => g.played), upcoming = games.filter((g) => !g.played);
+  // 球季結束（或已被淘汰）後，陣容和合約約會在最後一場之後結束 -> 用這隊最後一場的日期當基準
+  const latest = store.latestDate();
+  const date = played.length && played[played.length - 1].date < latest ? played[played.length - 1].date : latest;
+  const playoffs = played.filter((g) => g.game_type === 'Playoffs'), regular = played.filter((g) => g.game_type === 'Regular');
+  const R = T.rules(store);
+  const pay = store.has('contracts') ? T.leaguePayroll(store, R, { date }).find((r) => r.team.id === team.id) : null;
+  const staff = store.has('coaches') ? store.coachStaff(team.id) : null;
+  const inj = store.activeInjuries(date).filter((r) => r.team && r.team.id === team.id).sort((a, b) => (SEV[b.status] || 0) - (SEV[a.status] || 0));
+  const susp = store.activeSuspensions(date).filter((r) => r.team && r.team.id === team.id);
+  const { players, leaders } = store.teamLeaders(team.id, date);
+  const board = store.rosterBoard(team.id, date);
+  const head = staff && staff.heads.length ? staff.heads[staff.heads.length - 1] : null;
+  const color = ui.teamColor(team);
+  const seedLabel = st && st.seed === 'playoff' ? '<span class="badge ok">季後賽區</span>' : st && st.seed === 'playin' ? '<span class="badge po">附加賽區</span>' : '';
+
+  el.innerHTML = `
+    <section>
+      <div class="toolbar">
+        <div class="team-head grow"${ui.tint(team)}>
+          ${ui.imagesOn() ? ui.teamLogo(team, 64) : `<div class="badge-big" style="background:${color}">${esc(team.abbr)}</div>`}
+          <div><h1 style="margin:0">${esc(team.city)} ${esc(team.name)}</h1>
+            <div class="muted">${esc(CONF[team.raw.conference] || team.raw.conference || '')}・${esc(team.raw.division || '')} 組${head ? `・總教練 ${esc(head.name)}` : ''}</div></div>
+        </div>
+        <label>球隊<select id="f-team">${teams.map((t) => `<option value="${t.id}">${esc(t.abbr)} ${esc(t.name)}</option>`).join('')}</select></label>
+      </div>
+    </section>
+    <section><div class="tiles">
+      <div class="tile"><div class="k">戰績${st && st.rank ? `（${esc(CONF[st.conference] || '')}第 ${st.rank}）` : ''}</div><div class="v">${st ? `${st.wins}-${st.losses}` : '-'}</div><div class="muted">${seedLabel} ${st && st.pct !== null ? `勝率 ${st.pct.toFixed(3).replace(/^0/, '')}` : ''}</div></div>
+      <div class="tile"><div class="k">近 10 場／連勝敗</div><div class="v">${st ? `${st.last10[0]}-${st.last10[1]}` : '-'}</div><div class="muted">${st && st.streak ? (st.streak[0] === 'W' ? '連勝 ' : '連敗 ') + st.streak.slice(1) : ''}</div></div>
+      <div class="tile"><div class="k">場均得分／失分</div><div class="v">${st && st.ppg !== null ? `${st.ppg.toFixed(1)}／${st.oppg.toFixed(1)}` : '-'}</div><div class="muted">淨勝分 ${st && st.diff !== null ? (st.diff > 0 ? '+' : '') + st.diff.toFixed(1) : '-'}</div></div>
+      <div class="tile ${pay && ['first_apron', 'second_apron'].includes(pay.tier) ? 'warn' : ''}"><div class="k">薪資總額</div><div class="v">${pay ? M(pay.payroll) : '-'}</div><div class="muted">${pay && pay.tier ? esc(T.TIER_LABEL[pay.tier]) : ''}</div></div>
+      <div class="tile ${inj.length ? 'bad' : ''}"><div class="k">傷兵／禁賽</div><div class="v">${inj.length}／${susp.length}</div><div class="muted">截至 ${esc(fmt.date(date))}</div></div>
+    </div></section>
+
+    <section><h2>賽程結果 <span class="muted">${played.length} 場已打${upcoming.length ? `・${upcoming.length} 場未打` : ''}</span></h2>
+      <div class="games-strip" title="每格一場：綠 = 勝、紅 = 敗、灰 = 未打">${games.map((g) => `<a class="${g.played ? (g.win ? 'w' : 'l') : 'u'}" href="game.html?id=${g.game_id}"
+        title="${esc(g.date)} ${g.home ? 'vs' : '@'} ${esc(store.team(g.opp).abbr)}${g.played ? ` ${g.win ? 'W' : 'L'} ${g.mine}-${g.theirs}` : ''}${g.game_type === 'Playoffs' ? '（季後賽）' : ''}"></a>`).join('')}</div>
+      <div class="split" style="margin-top:12px">
+        ${upcoming.length ? `<div><b>最近 10 場</b>${gameList(store, played.slice(-10).reverse()) || '<div class="muted">還沒開打</div>'}</div>
+        <div><b>接下來</b>${gameList(store, upcoming.slice(0, 10))}</div>`
+        : `<div><b>例行賽最後 10 場</b>${gameList(store, regular.slice(-10).reverse())}</div>
+        <div><b>季後賽 ${playoffs.length ? `${playoffs.filter((g) => g.win).length}-${playoffs.filter((g) => !g.win).length}` : ''}</b>${gameList(store, playoffs.slice().reverse()) || '<div class="muted">沒有進季後賽</div>'}</div>`}
+      </div>
+      <div class="note"><a href="standings.html?tab=h2h&a=${team.id}">和其他隊的對戰 →</a>　<a href="standings.html?tab=b2b&team=${team.id}">背靠背 →</a>　<a href="standings.html">戰績排名 →</a></div>
+    </section>
+
+    <section><h2>數據領先者 <span class="muted">場均、出賽 5 場以上</span></h2>
+      <div class="leaders">${LEAD.map(([k, l]) => {
+        const top = leaders[k] || [];
+        return `<div class="ld"><div class="k">${l}</div>${top[0] ? `<div class="who-row">${ui.avatar(top[0].player.name, team, 32, top[0].player_id)}<div>${link.player(store, top[0].player_id)}<div class="v">${fmt.n1(top[0].per[k])}</div></div></div>
+          <div class="muted">${top.slice(1).map((r) => `${esc(r.player.name)} ${fmt.n1(r.per[k])}`).join('・')}</div>` : '<div class="muted">-</div>'}</div>`;
+      }).join('')}</div></section>
+
+    <section><h2>陣容 <span class="muted">${board.count} 人・${esc(fmt.date(date))}</span></h2><div id="roster"></div>
+      <div class="note">陣容由出賽紀錄推導（roster_stints）；點表頭可排序。</div></section>
+
+    <div class="split">
+      <section><h2>傷兵與禁賽</h2>${inj.length || susp.length ? `<div class="tablewrap"><table><thead><tr><th>球員</th><th>狀態</th><th>部位／原因</th><th>回報日</th></tr></thead><tbody>
+        ${inj.map((r) => `<tr><td>${link.player(store, r.player_id)}</td><td><span class="badge ${INJ_BADGE[r.status] || ''}">${esc(ui.STATUS[r.status] || r.status)}</span></td><td>${esc(r.body_part)}</td><td>${esc(r.reported_date)}</td></tr>`).join('')}
+        ${susp.map((r) => `<tr><td>${link.player(store, r.player_id)}</td><td><span class="badge bad">${r.serving ? '禁賽中' : '待執行'}</span></td><td>${esc(r.reason)}</td><td>${esc(r.start_date || '下一場')}</td></tr>`).join('')}
+        </tbody></table></div>` : '<div class="empty">目前沒有傷兵或禁賽</div>'}
+        <div class="note"><a href="status.html?team=${team.id}">狀態看板 →</a></div></section>
+      <section><h2>教練團</h2>${staff && (staff.heads.length || staff.assistants.length) ? `
+        ${staff.heads.map((h) => `<div class="who-row" style="margin-bottom:6px"><b>${esc(h.name)}</b><span class="muted">${h.role === 'Interim Head Coach' ? '代理總教練' : '總教練'}・${h.wins}-${h.losses}</span></div>`).join('')}
+        <div class="muted">助理教練 ${staff.official ? `${staff.assistants.length} 人：${staff.assistants.slice(0, 6).map((a) => esc(a.name)).join('、')}${staff.assistants.length > 6 ? '…' : ''}` : '官方資料未提供'}</div>`
+        : '<div class="empty">沒有教練資料</div>'}
+        <div class="note"><a href="coach.html?team=${team.id}">完整教練團 →</a></div></section>
+      <section><h2>薪資</h2>${pay ? `
+        <div class="tablewrap"><table><tbody>
+          ${[['SALARY_CAP', 'cap', '薪資上限'], ['TAX_LINE', 'tax', '奢侈稅線'], ['FIRST_APRON', 'first', '第一層稅線'], ['SECOND_APRON', 'second', '第二層稅線']].filter(([k]) => R[k]).map(([k, key, name]) =>
+            `<tr><td>${name} ${M(R[k])}</td><td class="num">${pay.room[key] >= 0 ? `<span class="muted">差 ${M(pay.room[key])}</span>` : `<b style="color:var(--bad)">超 ${M(-pay.room[key])}</b>`}</td></tr>`).join('')}
+        </tbody></table></div>
+        <div class="muted" style="margin-top:6px">最高薪：${pay.players.slice(0, 3).map((p) => `${esc(p.player.name)} ${M(p.salary)}`).join('、')}</div>`
+        : '<div class="empty">沒有合約資料</div>'}
+        <div class="note"><a href="salary.html?team=${team.id}">薪資明細 →</a>　<a href="trade.html">模擬交易 →</a></div></section>
+    </div>`;
+
+  document.getElementById('f-team').value = String(team.id);
+  document.getElementById('f-team').onchange = (e) => ui.go({ team: e.target.value });
+  const byId = new Map(players.map((p) => [p.player_id, p]));
+  ui.table(document.getElementById('roster'), [
+    { key: 'name', label: '球員', value: (r) => r.player.name, render: (r) => `<span class="who-row">${ui.avatar(r.player.name, team, 26, r.player_id)}${link.player(store, r.player_id)}</span>` },
+    { key: 'pos', label: '位置', value: (r) => r.player.position || '' },
+    { key: 'age', label: '年齡', num: true, value: (r) => ui.age(r.player.birth_date, date), fmt: (v) => (v === null || v === undefined ? '-' : v) },
+    { key: 'gp', label: '出賽', num: true },
+    { key: 'pts', label: 'PTS', num: true, value: (r) => (byId.get(r.player_id) ? byId.get(r.player_id).per.pts : null), fmt: fmt.n1 },
+    { key: 'reb', label: 'REB', num: true, value: (r) => (byId.get(r.player_id) ? byId.get(r.player_id).per.reb : null), fmt: fmt.n1 },
+    { key: 'ast', label: 'AST', num: true, value: (r) => (byId.get(r.player_id) ? byId.get(r.player_id).per.ast : null), fmt: fmt.n1 },
+    { key: 'min', label: 'MIN', num: true, value: (r) => (byId.get(r.player_id) ? byId.get(r.player_id).per.minutes : null), fmt: fmt.n1 },
+    { key: 'salary', label: '薪資', num: true, render: (r) => (r.salary === null ? '<span class="muted">-</span>' : M(r.salary)) },
+    { key: 'state', label: '狀態', value: (r) => (r.injury ? SEV[r.injury.status] || 0 : 0),
+      render: (r) => (r.injury ? `<span class="badge ${INJ_BADGE[r.injury.status] || ''}">${esc(ui.STATUS[r.injury.status] || r.injury.status)}</span>` : '<span class="badge ok">健康</span>') },
+  ], { rows: board.rows, sortKey: 'pts', empty: '這天沒有這隊的陣容資料' });
+}
+
+function gameList(store, list) {
+  if (!list.length) return '';
+  return `<div class="tablewrap" style="margin-top:6px"><table><tbody>${list.map((g) => `<tr>
+    <td class="muted">${esc(md(g.date))}</td><td>${g.home ? 'vs' : '@'} ${link.team(store.team(g.opp))}${g.game_type === 'Playoffs' ? ' <span class="badge po">季後賽</span>' : ''}</td>
+    <td class="num">${g.played ? `<span class="badge ${g.win ? 'ok' : 'bad'}">${g.win ? 'W' : 'L'}</span> ${link.game(g.game_id, `${g.mine}-${g.theirs}`)}` : '<span class="muted">未打</span>'}</td></tr>`).join('')}</tbody></table></div>`;
+}
+
+ui.boot({
+  active: 'team',
+  tables: ['teams', 'players', 'games', 'player_game_stats'],
+  optional: ['roster_stints', 'contracts', 'injuries', 'suspensions', 'discipline_events', 'coaches', 'league_rules', 'seasons'],
+  render,
+});
+</script>
+</body>
+</html>
