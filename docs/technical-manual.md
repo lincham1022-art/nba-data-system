@@ -281,7 +281,7 @@ if (inn > res.limit) { /* 回報 SALARY_MATCH */ }
 | **Node.js 合計** | **222** | |
 | `Code.gs` `runSelfTest()` | 43 | 交易與修改規則 |
 
-另外有 `realgm_picks_test.py`（選秀權解析）、`suspensions_real.js`（用真實資料比對禁賽推算，要先跑過匯入）、`ui_audit/`（Playwright 操作畫面）。
+另外有 `realgm_picks_test.py`（選秀權解析）、`edit.test.js`（球員修改頁的可填範圍與後端一致）、`suspensions_real.js`（用真實資料比對禁賽推算，要先跑過匯入）、`ui_audit/`（Playwright 操作畫面）。
 
 執行（在專案資料夾）：
 

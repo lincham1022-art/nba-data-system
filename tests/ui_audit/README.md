@@ -13,6 +13,7 @@
     node interact.js   每頁按鈕／下拉／勾選都按一遍 + 異常輸入 + 缺欄位資料 + 讀取失敗
     node repro.js      用真人鍵盤滑鼠重現可疑點、慢網路、Apps Script 不回應（約 2 分鐘）
     node repro2.js     雙擊確認按鈕、表單輸入被重畫洗掉
+    node edit_form.js  球員修改頁：超出範圍的提示、填到一半的數字保留、沒改不寫入
     node intro.js      開場動畫：正常、球館照 404／很慢、motion.js 很慢、手機、跳過、減少動態
 
 輸出：shots/*.png、results/*.json / *.log
