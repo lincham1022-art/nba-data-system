@@ -123,7 +123,9 @@ function renderPlayer(store, el, pid) {
   const reg = store.playerSeason(pid, 'Regular'), po = store.playerSeason(pid, 'Playoffs');
   const adv = store.playerAdvanced(pid);
   const disc = store.playerDiscipline(pid);
-  const susp = store.playerSuspensions(pid);
+  // suspensions 是全部球季放一起，這頁標題寫的是這一季 -> 只留這季的（開始日空白 = 待執行，留著）
+  const opening = store.gameDates()[0] || '';
+  const susp = store.playerSuspensions(pid).filter((s) => !s.start_date || (s.start_date >= opening && s.start_date <= last));
   const injuries = store.playerInjuries(pid);
   const stints = store.playerStints(pid);
   const logType = ui.param('log') || '';
@@ -153,7 +155,7 @@ function renderPlayer(store, el, pid) {
     <section><h2>賽季平均</h2><div id="avg"></div></section>
     <div class="grid2">
       <section><h2>進階數據</h2>${adv.length
-        ? `<div class="chips">${adv.map((a) => `<div class="chip"><div class="k">${esc(a.name)}</div><div class="v">${a.name === 'WS/48' ? a.value.toFixed(3) : fmt.n1(a.value)}</div></div>`).join('')}</div>
+        ? `<div class="chips">${adv.map((a) => `<div class="chip"><div class="k">${esc(a.name)}</div><div class="v">${/^WS\/?48$/.test(a.name) ? a.value.toFixed(3) : fmt.n1(a.value)}</div></div>`).join('')}</div>
            <div class="muted" style="margin-top:8px">來源 Basketball-Reference，截至 ${esc((adv.find((a) => a.as_of_date) || {}).as_of_date || '-')}；EPM 為付費資料未收錄${adv.some((a) => a.rated) ? '；<b>沙盒改過的數字</b>' : ''}</div>`
         : '<div class="empty">沒有進階數據</div>'}</section>
       <section><h2>犯規與禁賽（${store.season}）</h2>

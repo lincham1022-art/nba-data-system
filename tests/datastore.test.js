@@ -383,6 +383,19 @@ test('目前球隊：roster_stints 依日期', async () => {
   assert.strictEqual(store.currentTeam(1628369).abbr, 'BOS');
   assert.strictEqual(store.currentTeam(201939).abbr, 'GSW'); // 沒 stint -> 最後一場
   assert.strictEqual(store.currentTeam(1641705), null);
+  // 看舊球季時，不會顯示成後來的球隊
+  {
+    const sheets = makeSheets();
+    sheets.roster_stints.push([90, 2544, 1610612738, '2026-10-21', '', 'OTHER', '']); // 下一季換到 BOS
+    sheets.roster_stints.push([91, 1628369, 1610612744, '2026-10-21', '', 'OTHER', '']);
+    sheets.metadata.forEach((r) => { if (r[0] === 'roster_stints') { r[3] = sheets.roster_stints.length; r[4] = r[3] - 1; } });
+    const fetchImpl = mockFetch(sheets);
+    const store = new DataStore({ sheetId: 'X', apiKey: 'K', season: '2025-26', chunk: 500, cache: memoryCache(), fetchImpl });
+    await store.load(['teams', 'players', 'games', 'player_game_stats'], { optional: ['roster_stints'] });
+    assert.strictEqual(store.currentTeam(2544).abbr, 'LAL');
+    assert.strictEqual(store.currentTeam(1628369).abbr, 'BOS');
+    assert.strictEqual(store.currentTeam(2544, '2026-11-01').abbr, 'BOS'); // 指定日期照日期
+  }
 });
 
 test('傷病、犯規、進階數據、薪資', async () => {

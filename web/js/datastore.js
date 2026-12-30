@@ -887,17 +887,21 @@
       });
     }
 
-    /** 某天所屬球隊：roster_stints 優先，沒有就用 <= 那天最後一場出賽的球隊 */
+    /**
+     * 某天所屬球隊：roster_stints 優先，沒有就用 <= 那天最後一場出賽的球隊
+     * 沒給日期 = 這一季資料的最後一天（roster_stints 是全部球季放一起；不限日期的話，看舊球季會顯示成現在的球隊）
+     */
     currentTeam(pid, date) {
       if (this.scenRoster && this.scenRoster.has(Number(pid))) { const t = this.scenRoster.get(Number(pid)); return t ? this.team(t) : null; }
-      const d = date || '9999-12-31';
+      const d = date || this.latestDate() || '9999-12-31';
       const stints = (this._groupBy('roster_stints', 'player_id').get(Number(pid)) || [])
         .slice().sort((a, b) => (a.start_date < b.start_date ? 1 : -1));
       const s = stints.find((x) => x.start_date <= d && (!x.end_date || x.end_date >= d));
       if (s) return this.team(s.team_id);
       const last = this.playerGames(pid).find((r) => r.date <= d);
       if (last) return this.team(last.team_id);
-      return stints[0] ? this.team(stints[0].team_id) : null;
+      const past = stints.find((x) => x.start_date <= d) || stints[0]; // 這季沒出賽：那天之前最近待過的球隊
+      return past ? this.team(past.team_id) : null;
     }
 
     playerStints(pid) {
